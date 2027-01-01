@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from PIL import Image
 from sqlalchemy import select
 
-from app.models import FamilyNode, MediaAsset
+from app.models import FamilyNode, MediaAsset, MediaBlob
 from tests.utils import (
     admin_headers,
     auth,
@@ -99,6 +99,56 @@ def test_photo_upload_attachment_signed_delivery_likes_and_comments(client, sess
     assert deleted.status_code == 200
     with session_factory() as db:
         assert db.scalar(select(MediaAsset).where(MediaAsset.post_id == post_id)) is None
+    assert client.get(media["url"]).status_code == 404
+
+
+def test_database_media_storage_serves_and_deletes_blobs_without_files(
+    client, session_factory, monkeypatch
+):
+    import app.media_service as media_service
+
+    monkeypatch.setattr(media_service.settings, "media_storage", "database")
+    admin = admin_headers(client)
+    root = media_service.UPLOAD_ROOT
+    files_before = {p for p in root.rglob("*") if p.is_file()} if root.exists() else set()
+
+    media = upload_photo(client, admin)
+    assert media["content_type"] == "image/webp"
+    full = client.get(media["url"])
+    thumb = client.get(media["thumbnail_url"])
+    assert full.status_code == 200
+    assert thumb.status_code == 200
+    assert full.headers["content-type"] == "image/webp"
+    assert full.headers["x-content-type-options"] == "nosniff"
+    assert full.content[:4] == b"RIFF"
+    assert thumb.content[:4] == b"RIFF"
+    assert len(full.content) > 100
+    assert len(thumb.content) > 100
+
+    files_after = {p for p in root.rglob("*") if p.is_file()} if root.exists() else set()
+    assert files_after == files_before
+    with session_factory() as db:
+        blob = db.get(MediaBlob, media["id"])
+        assert blob is not None
+        assert blob.full_data == full.content
+        assert blob.thumb_data == thumb.content
+
+    created = client.post(
+        "/api/feed/posts",
+        json={
+            "title": "Stored safely in the cloud database",
+            "body": "This survives an ephemeral Render restart.",
+            "category": "memory",
+            "media_ids": [media["id"]],
+        },
+        headers=auth(admin),
+    )
+    assert created.status_code == 201, created.text
+    post_id = created.json()["id"]
+    deleted = client.delete(f"/api/feed/posts/{post_id}", headers=auth(admin))
+    assert deleted.status_code == 200
+    with session_factory() as db:
+        assert db.get(MediaBlob, media["id"]) is None
     assert client.get(media["url"]).status_code == 404
 
 

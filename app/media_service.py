@@ -20,7 +20,7 @@ from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import MediaAsset, User
+from app.models import MediaAsset, MediaBlob, User
 from app.schemas import MediaRead
 from app.timeutils import utcnow
 
@@ -44,7 +44,8 @@ class MediaError(ValueError):
 
 
 def ensure_upload_root() -> Path:
-    UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
+    if settings.media_storage == "filesystem":
+        UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     return UPLOAD_ROOT
 
 
@@ -94,6 +95,15 @@ def resolve_asset_path(asset: MediaAsset, size: str) -> Path:
     if not path.is_relative_to(UPLOAD_ROOT):
         raise MediaError("Invalid media path.")
     return path
+
+
+def load_asset_bytes(db: Session, asset: MediaAsset, size: str) -> bytes | None:
+    """Return database-stored WebP bytes when the asset uses database storage."""
+
+    blob = db.get(MediaBlob, asset.id)
+    if blob is None:
+        return None
+    return blob.thumb_data if size == "thumb" else blob.full_data
 
 
 def save_image(
@@ -157,12 +167,43 @@ def save_image(
         thumb.thumbnail((POST_THUMB_MAX_EDGE, POST_THUMB_MAX_EDGE), Image.Resampling.LANCZOS)
 
     now = utcnow()
+    stem = secrets.token_hex(18)
+    save_kwargs = {"format": "WEBP", "quality": 86, "method": 6}
+    clean_name = Path(original_name or "photograph").name[:255]
+
+    if settings.media_storage == "database":
+        full_buffer = BytesIO()
+        thumb_buffer = BytesIO()
+        try:
+            full.save(full_buffer, **save_kwargs)
+            thumb.save(thumb_buffer, **save_kwargs)
+        except Exception as exc:
+            raise MediaError("The photograph could not be stored.") from exc
+        full_bytes = full_buffer.getvalue()
+        asset = MediaAsset(
+            uploader_user_id=uploader.id,
+            uploader=uploader,
+            purpose=purpose,
+            filename=f"database/{stem}.webp",
+            thumbnail_filename=f"database/{stem}_thumb.webp",
+            original_name=clean_name,
+            content_type="image/webp",
+            size_bytes=len(full_bytes),
+            width=full.width,
+            height=full.height,
+            blob=MediaBlob(
+                full_data=full_bytes,
+                thumb_data=thumb_buffer.getvalue(),
+            ),
+        )
+        db.add(asset)
+        db.flush()
+        return asset
+
     directory = ensure_upload_root() / f"{now.year:04d}" / f"{now.month:02d}"
     directory.mkdir(parents=True, exist_ok=True)
-    stem = secrets.token_hex(18)
     full_path = directory / f"{stem}.webp"
     thumb_path = directory / f"{stem}_thumb.webp"
-    save_kwargs = {"format": "WEBP", "quality": 86, "method": 6}
     try:
         full.save(full_path, **save_kwargs)
         thumb.save(thumb_path, **save_kwargs)
@@ -177,7 +218,7 @@ def save_image(
         purpose=purpose,
         filename=str(full_path.relative_to(UPLOAD_ROOT)).replace("\\", "/"),
         thumbnail_filename=str(thumb_path.relative_to(UPLOAD_ROOT)).replace("\\", "/"),
-        original_name=Path(original_name or "photograph").name[:255],
+        original_name=clean_name,
         content_type="image/webp",
         size_bytes=full_path.stat().st_size,
         width=full.width,

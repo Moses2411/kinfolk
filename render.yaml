@@ -1,41 +1,39 @@
-# Kinfolk — Render Blueprint
+# Kinfolk - Render Blueprint (free web tier + Neon PostgreSQL)
 #
-# Deploy from Render Dashboard → New → Blueprint → select this repository.
-# Render creates the web service, persistent media disk and PostgreSQL database.
+# Deploy from Render Dashboard -> New -> Blueprint -> select this repository.
+# Render creates the free Docker web service; the database lives in Neon.
 #
-# Production notes:
-# - The paid web plan is required for a persistent disk; without it, uploaded
-#   photographs disappear when the service restarts or deploys.
-# - The paid Postgres plan avoids the 30-day expiry of Render's free database.
-# - ADMIN_PASSWORD is intentionally prompted at creation time (`sync: false`)
-#   so no production password lives in Git.
+# Why Neon: Render's free Postgres expires after 30 days. Create a Neon project
+# (free plan) and paste its connection string when Render asks for DATABASE_URL
+# (include ?sslmode=require).
+#
+# Render's free web tier has an ephemeral filesystem, so MEDIA_STORAGE=database
+# keeps processed photos in Neon (media_blobs) instead of on local disk. The
+# service sleeps after 15 minutes idle and cold-starts on the next request.
+#
+# ADMIN_PASSWORD and DATABASE_URL are prompted at creation time (`sync: false`)
+# so no production secrets live in Git.
 
 services:
   - type: web
     name: kinfolk-family
     runtime: docker
-    plan: 0.5c-512mb
+    plan: free
     region: frankfurt
     branch: main
     healthCheckPath: /api/health
     autoDeployTrigger: commit
-    disk:
-      name: kinfolk-media
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: ENVIRONMENT
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: kinfolk-db
-          property: connectionString
+        sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: MEDIA_SIGNING_KEY
         generateValue: true
-      - key: UPLOAD_DIR
-        value: /var/data/uploads
+      - key: MEDIA_STORAGE
+        value: database
       - key: PUBLIC_BASE_URL
         value: https://kinfolk-family.onrender.com
       - key: CORS_ORIGINS
@@ -50,10 +48,3 @@ services:
         value: Joseph Edache Family
       - key: FAMILY_TREE_SLUG
         value: joseph-edache-family
-
-databases:
-  - name: kinfolk-db
-    plan: 0.1c-256mb
-    region: frankfurt
-    databaseName: kinfolk
-    user: kinfolk

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.auth import require_verified_member
@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.media_service import (
     MediaError,
+    load_asset_bytes,
     media_read,
     resolve_asset_path,
     save_image,
@@ -65,23 +66,23 @@ def serve_photo(
     size: Literal["full", "thumb"] = "full",
     exp: int = Query(...),
     sig: str = Query(...),
-) -> FileResponse:
+) -> Response:
     if not verify_media_signature(asset_id, size, exp, sig):
         raise HTTPException(status_code=403, detail="This photograph link has expired.")
     asset = db.get(MediaAsset, asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail="Photograph not found.")
+    headers = {
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+    }
+    stored = load_asset_bytes(db, asset, size)
+    if stored is not None:
+        return Response(content=stored, media_type=asset.content_type, headers=headers)
     try:
         path = resolve_asset_path(asset, size)
     except MediaError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Photograph not found.")
-    return FileResponse(
-        path,
-        media_type=asset.content_type,
-        headers={
-            "Cache-Control": "private, max-age=3600",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    return FileResponse(path, media_type=asset.content_type, headers=headers)

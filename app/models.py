@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -516,6 +517,30 @@ class MediaAsset(Base):
 
     uploader: Mapped[User] = relationship(back_populates="media_assets")
     post: Mapped[FamilyPost | None] = relationship(back_populates="media")
+    blob: Mapped[MediaBlob | None] = relationship(
+        back_populates="asset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        uselist=False,
+    )
+
+
+class MediaBlob(Base):
+    """Processed WebP bytes for ``MEDIA_STORAGE=database`` deployments.
+
+    Stored in a separate table so normal metadata queries never pull image
+    pixels unless a signed photo URL is actually being served.
+    """
+
+    __tablename__ = "media_blobs"
+
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="CASCADE"), primary_key=True
+    )
+    full_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    thumb_data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+    asset: Mapped[MediaAsset] = relationship(back_populates="blob")
 
 
 class FamilyStory(Base):

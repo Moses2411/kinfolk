@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60 * 24 * 7  # 7 days (PWA friendly)
     invite_expire_hours: int = 72
     upload_dir: str = "./uploads"
+    # "filesystem" keeps uploads under UPLOAD_DIR; "database" stores the
+    # processed WebP full/thumb bytes in PostgreSQL/SQLite so they survive
+    # ephemeral hosting such as Render's free web tier.
+    media_storage: Literal["filesystem", "database"] = "filesystem"
     media_max_upload_mb: int = 10
     media_url_expire_minutes: int = 180
     media_signing_key: str = ""

@@ -26,6 +26,8 @@ def test_member_home_feed_surfaces_own_family_posts(client):
     assert {item["tree_name"] for item in family} == {"Joseph Edache Family"}
     titles = {item["title"] for item in family}
     assert "Welcome to our family tree" in titles
+    assert all(item["tree_visibility"] == tree["visibility"] for item in family)
+    assert all(item["viewer_follows"] is False for item in family)
 
 
 def test_member_home_feed_mixes_followed_public_stories(client, public_atlas):
@@ -46,6 +48,16 @@ def test_member_home_feed_mixes_followed_public_stories(client, public_atlas):
     assert following
     assert all(item["tree_slug"] == "okonkwo-lineage" for item in following)
     assert all(item["visibility"] == "public" for item in following)
+    assert all(item["tree_visibility"] == "public" for item in following)
+    assert all(item["viewer_follows"] is True for item in following)
+    family = [item for item in home["items"] if item["source"] == "family"]
+    assert all(item["viewer_follows"] is False for item in family)
+
+    # Unfollowing is reflected on the next feed read.
+    client.post("/api/discover/families/okonkwo-lineage/follow", headers=auth(token))
+    after = client.get("/api/feed/home", headers=auth(token)).json()
+    assert all(item["viewer_follows"] is False for item in after["items"])
+    assert all(item["source"] != "following" for item in after["items"])
 
 
 def test_explorer_home_feed_falls_back_to_curated_discover(client, public_atlas):
@@ -66,6 +78,8 @@ def test_explorer_home_feed_falls_back_to_curated_discover(client, public_atlas)
     assert items, "an empty-network explorer should still see curated stories"
     assert all(item["source"] == "discover" for item in items)
     assert all(item["visibility"] == "public" for item in items)
+    assert all(item["tree_visibility"] == "public" for item in items)
+    assert all(item["viewer_follows"] is False for item in items)
     # Curated fallback draws from more than one house.
     assert len({item["tree_slug"] for item in items}) > 1
 

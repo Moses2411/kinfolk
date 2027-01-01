@@ -10,12 +10,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.audit import record_audit
-from app.auth import AdminUser, require_verified_member
+from app.auth import HouseAdmin, HouseMember, require_verified_member
 from app.database import get_db
 from app.discover_service import COVER_THEMES
 from app.graph import can_add_child, can_manage_node
+from app.membership import membership_for_tree, sync_name_to_membership_nodes
 from app.media_service import delete_asset_files
 from app.models import (
+    FamilyMembership,
     FamilyNode,
     FamilyPost,
     FamilyTree,
@@ -51,43 +53,44 @@ ADMIN_ONLY_FIELDS = {
 }
 
 
-def _tree_for(user: User, db: Session) -> FamilyTree:
-    if user.family_node is None:
-        raise HTTPException(status_code=403, detail="Your account is not linked to a tree.")
-    tree = db.get(FamilyTree, user.family_node.tree_id)
-    if tree is None:
-        raise HTTPException(status_code=404, detail="Family tree not found.")
-    return tree
-
-
 def _all_nodes(db: Session, tree_id: int) -> list[FamilyNode]:
     return list(
         db.scalars(select(FamilyNode).where(FamilyNode.tree_id == tree_id)).all()
     )
 
 
-def _load_node(db: Session, tree_id: int, node_id: int) -> FamilyNode:
+def _node_tree_membership(
+    db: Session, user: User, node_id: int
+) -> tuple[FamilyNode, FamilyTree, FamilyMembership]:
     node = db.get(FamilyNode, node_id)
-    if node is None or node.tree_id != tree_id:
+    if node is None:
         raise HTTPException(status_code=404, detail="Family member not found.")
-    return node
+    membership = membership_for_tree(user, node.tree_id)
+    if membership is None:
+        # Do not reveal nodes from houses the account does not belong to.
+        raise HTTPException(status_code=404, detail="Family member not found.")
+    tree = db.get(FamilyTree, node.tree_id)
+    if tree is None:
+        raise HTTPException(status_code=404, detail="Family tree not found.")
+    return node, tree, membership
 
 
 @router.get("", response_model=TreePayload)
-def get_tree(user: Member, db: DbSession) -> TreePayload:
-    tree = _tree_for(user, db)
+def get_tree(house: HouseMember, db: DbSession) -> TreePayload:
+    tree = house.tree
     nodes = _all_nodes(db, tree.id)
-    return build_tree_payload(tree, nodes, user, db)
+    return build_tree_payload(tree, nodes, house.user, db, house.membership)
 
 
 @router.patch("/settings", response_model=TreePayload)
 def update_tree_settings(
     payload: FamilySettingsUpdate,
     request: Request,
-    admin: AdminUser,
+    house: HouseAdmin,
     db: DbSession,
 ) -> TreePayload:
-    tree = _tree_for(admin, db)
+    admin = house.user
+    tree = house.tree
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=400, detail="No changes were supplied.")
@@ -114,15 +117,14 @@ def update_tree_settings(
     db.commit()
     db.refresh(tree)
     nodes = _all_nodes(db, tree.id)
-    return build_tree_payload(tree, nodes, admin, db)
+    return build_tree_payload(tree, nodes, admin, db, house.membership)
 
 
 @router.get("/nodes/{node_id}", response_model=NodeDetailResponse)
 def get_node(node_id: int, user: Member, db: DbSession) -> NodeDetailResponse:
-    tree = _tree_for(user, db)
-    node = _load_node(db, tree.id, node_id)
+    node, tree, membership = _node_tree_membership(db, user, node_id)
     nodes = _all_nodes(db, tree.id)
-    return build_node_detail(db, node, nodes, user)
+    return build_node_detail(db, node, nodes, user, membership)
 
 
 @router.patch("/nodes/{node_id}", response_model=NodeDetailResponse)
@@ -133,9 +135,8 @@ def update_node(
     user: Member,
     db: DbSession,
 ) -> NodeDetailResponse:
-    tree = _tree_for(user, db)
-    node = _load_node(db, tree.id, node_id)
-    if not can_manage_node(user, node):
+    node, tree, membership = _node_tree_membership(db, user, node_id)
+    if not can_manage_node(membership, node):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only edit your own node or a child in your household.",
@@ -149,7 +150,7 @@ def update_node(
             raise HTTPException(
                 status_code=422, detail=f"{required_field.replace('_', ' ').title()} cannot be blank."
             )
-    if user.role != UserRole.TREE_ADMIN and ADMIN_ONLY_FIELDS.intersection(changes):
+    if membership.role != UserRole.TREE_ADMIN and ADMIN_ONLY_FIELDS.intersection(changes):
         raise HTTPException(
             status_code=403,
             detail="Only a tree admin can change lineage order or twin metadata.",
@@ -162,8 +163,15 @@ def update_node(
         if guardian.id == node.id:
             raise HTTPException(status_code=422, detail="A person cannot manage themselves.")
 
+    old_name = node.full_name
     for field, value in changes.items():
         setattr(node, field, value.strip() if isinstance(value, str) else value)
+    if node.full_name != old_name and node.claim_membership is not None:
+        # Editing your own place also keeps your account name (and any other
+        # places you hold in other houses) aligned.
+        claimant = node.claim_membership.user
+        claimant.full_name = node.full_name
+        sync_name_to_membership_nodes(db, claimant, node.full_name)
 
     record_audit(
         db,
@@ -178,7 +186,7 @@ def update_node(
     db.commit()
     db.refresh(node)
     nodes = _all_nodes(db, tree.id)
-    return build_node_detail(db, node, nodes, user)
+    return build_node_detail(db, node, nodes, user, membership)
 
 
 @router.post("/nodes/{node_id}/photo", response_model=NodeDetailResponse)
@@ -195,9 +203,9 @@ def set_profile_photo(
     their household; tree admins can upload on behalf of any member.
     """
 
-    tree = _tree_for(user, db)
-    node = _load_node(db, tree.id, node_id)
-    if not can_manage_node(user, node):
+    node, tree, membership = _node_tree_membership(db, user, node_id)
+    tree_id = tree.id
+    if not can_manage_node(membership, node):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only change the photograph for your own place or a minor in your household.",
@@ -223,10 +231,10 @@ def set_profile_photo(
         db,
         "node.photo_updated",
         actor=user,
-        tree_id=tree.id,
+        tree_id=tree_id,
         target_type="family_node",
         target_id=node.id,
-        detail={"name": node.full_name, "on_behalf": node.id != user.family_node_id},
+        detail={"name": node.full_name, "on_behalf": node.id != membership.node_id},
         request=request,
     )
     db.commit()
@@ -236,20 +244,22 @@ def set_profile_photo(
     refreshed = db.get(FamilyNode, node.id)
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Family member not found.")
-    nodes = _all_nodes(db, tree.id)
-    return build_node_detail(db, refreshed, nodes, user)
+    nodes = _all_nodes(db, tree_id)
+    return build_node_detail(db, refreshed, nodes, user, membership)
 
 
 @router.post("/photo", response_model=TreePayload)
 def set_tree_photo(
     payload: TreePhotoUpdate,
     request: Request,
-    admin: AdminUser,
+    house: HouseAdmin,
     db: DbSession,
 ) -> TreePayload:
     """Attach a square profile picture to the family house itself."""
 
-    tree = _tree_for(admin, db)
+    admin = house.user
+    tree = house.tree
+    tree_id = tree.id
     asset = db.get(MediaAsset, payload.asset_id)
     if (
         asset is None
@@ -272,9 +282,9 @@ def set_tree_photo(
         db,
         "tree.photo_updated",
         actor=admin,
-        tree_id=tree.id,
+        tree_id=tree_id,
         target_type="family_tree",
-        target_id=tree.id,
+        target_id=tree_id,
         detail={"name": tree.name},
         request=request,
     )
@@ -282,11 +292,11 @@ def set_tree_photo(
     if old_asset is not None:
         delete_asset_files(old_asset)
     db.expire_all()
-    refreshed = db.get(FamilyTree, tree.id)
+    refreshed = db.get(FamilyTree, tree_id)
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Family tree not found.")
-    nodes = _all_nodes(db, tree.id)
-    return build_tree_payload(refreshed, nodes, admin, db)
+    nodes = _all_nodes(db, tree_id)
+    return build_tree_payload(refreshed, nodes, admin, db, house.membership)
 
 
 @router.post(
@@ -301,9 +311,8 @@ def add_child(
     user: Member,
     db: DbSession,
 ) -> NodeDetailResponse:
-    tree = _tree_for(user, db)
-    parent = _load_node(db, tree.id, node_id)
-    if not can_add_child(user, parent):
+    parent, tree, membership = _node_tree_membership(db, user, node_id)
+    if not can_add_child(membership, parent):
         raise HTTPException(
             status_code=403,
             detail="You can only add a child beneath your own node.",
@@ -364,7 +373,7 @@ def add_child(
     db.commit()
     db.refresh(child)
     nodes = _all_nodes(db, tree.id)
-    return build_node_detail(db, child, nodes, user)
+    return build_node_detail(db, child, nodes, user, membership)
 
 
 @router.delete("/nodes/{node_id}", response_model=MessageResponse)
@@ -374,20 +383,16 @@ def delete_node(
     user: Member,
     db: DbSession,
 ) -> MessageResponse:
-    tree = _tree_for(user, db)
-    node = _load_node(db, tree.id, node_id)
+    node, tree, membership = _node_tree_membership(db, user, node_id)
     if node.generation == 0:
         raise HTTPException(status_code=409, detail="The family roots cannot be removed.")
-    if node.claimed_by_user is not None:
+    if node.claim_membership is not None:
         raise HTTPException(
             status_code=409,
             detail="A claimed family place cannot be deleted. Remove the member first.",
         )
-    if user.role != UserRole.TREE_ADMIN:
-        allowed = (
-            user.family_node_id is not None
-            and node.managed_by_parent_id == user.family_node_id
-        )
+    if membership.role != UserRole.TREE_ADMIN:
+        allowed = node.managed_by_parent_id == membership.node_id
         if not allowed:
             raise HTTPException(
                 status_code=403,

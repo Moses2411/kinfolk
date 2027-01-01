@@ -26,10 +26,13 @@ from app.routers import auth as auth_router
 from app.routers import discover as discover_router
 from app.routers import feed as feed_router
 from app.routers import media as media_router
+from app.routers import moderation as moderation_router
 from app.routers import public as public_router
+from app.routers import stories as stories_router
 from app.routers import tree as tree_router
 from app.routers import verification as verification_router
 from app.seed import seed_if_empty
+from app.story_service import purge_expired_stories
 
 logger = logging.getLogger("kinfolk")
 settings = get_settings()
@@ -70,10 +73,13 @@ async def lifespan(_app: FastAPI):
     ensure_upload_root()
     with SessionLocal() as db:
         report = seed_if_empty(db, settings)
+        purged_stories = purge_expired_stories(db)
     if report:
         logger.info("Seeded a fresh family tree: %s", report)
     else:
         logger.info("Database already initialised; seed skipped.")
+    if purged_stories:
+        logger.info("Purged %s expired story item(s).", purged_stories)
     logger.info("KinFolk %s ready (%s)", __version__, settings.environment)
     yield
 
@@ -98,7 +104,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins_list,
         allow_credentials=settings.cors_allow_credentials,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-House"],
         max_age=600,
     )
     app.add_middleware(GZipMiddleware, minimum_size=600)
@@ -175,7 +181,9 @@ def create_app() -> FastAPI:
     app.include_router(tree_router.router)
     app.include_router(verification_router.router)
     app.include_router(feed_router.router)
+    app.include_router(stories_router.router)
     app.include_router(media_router.router)
+    app.include_router(moderation_router.router)
 
     @app.get("/api/health", tags=["system"])
     def health() -> JSONResponse:

@@ -14,18 +14,20 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.audit import record_audit
 from app.auth import (
-    AdminUser,
+    HouseAdmin,
+    HouseMember,
     hash_invite_token,
     hash_kinship_answer,
-    require_verified_member,
 )
 from app.config import get_settings
 from app.database import get_db
+from app.email_service import build_public_url
 from app.graph import can_invite_node, descendant_ids, is_branch_relative
+from app.membership import add_membership, membership_for_tree
 from app.models import (
+    FamilyMembership,
     FamilyNode,
     InviteToken,
-    User,
     UserRole,
     UserStatus,
     VouchApproval,
@@ -49,15 +51,8 @@ from app.timeutils import utcnow
 
 router = APIRouter(prefix="/api/verification", tags=["verification"])
 DbSession = Annotated[Session, Depends(get_db)]
-Member = Annotated[User, Depends(require_verified_member)]
 
 settings = get_settings()
-
-
-def _tree_id_for(user: User) -> int:
-    if user.family_node is None:
-        raise HTTPException(status_code=403, detail="Your account is not linked to a family tree.")
-    return user.family_node.tree_id
 
 
 def _load_nodes(db: Session, tree_id: int) -> list[FamilyNode]:
@@ -70,22 +65,21 @@ def _load_nodes(db: Session, tree_id: int) -> list[FamilyNode]:
 def create_invite(
     payload: InviteCreate,
     request: Request,
-    user: Member,
+    house: HouseMember,
     db: DbSession,
 ) -> InviteCreated:
-    tree_id = _tree_id_for(user)
+    user = house.user
+    membership = house.membership
+    tree_id = house.tree.id
     nodes = _load_nodes(db, tree_id)
     new_place = payload.new_place_parent_id is not None
     if new_place:
         parent = db.get(FamilyNode, payload.new_place_parent_id)
         if parent is None or parent.tree_id != tree_id:
             raise HTTPException(status_code=404, detail="That parent place was not found.")
-        allowed = user.role == UserRole.TREE_ADMIN or (
-            user.family_node_id is not None
-            and (
-                parent.id == user.family_node_id
-                or parent.id in descendant_ids(nodes, user.family_node_id)
-            )
+        allowed = membership.role == UserRole.TREE_ADMIN or (
+            parent.id == membership.node_id
+            or parent.id in descendant_ids(nodes, membership.node_id)
         )
         if not allowed:
             raise HTTPException(
@@ -138,12 +132,12 @@ def create_invite(
         node = db.get(FamilyNode, payload.family_node_id)
         if node is None or node.tree_id != tree_id:
             raise HTTPException(status_code=404, detail="That family place was not found.")
-        if node.claimed_by_user is not None:
+        if node.claim_membership is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This family place is already claimed; choose an unclaimed node.",
             )
-        if not can_invite_node(user, node, nodes):
+        if not can_invite_node(membership, node, nodes):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only invite people into your own branch.",
@@ -206,13 +200,14 @@ def create_invite(
     )
     db.commit()
 
-    invite_url = f"{str(request.base_url).rstrip('/')}/?invite={quote(raw_token, safe='')}"
+    invite_url = build_public_url(request, f"/invite/{quote(raw_token, safe='')}")
     return invite_created_payload(invite, raw_token, invite_url)
 
 
 @router.get("/invites", response_model=list[InviteRead])
-def list_invites(user: Member, db: DbSession) -> list[InviteRead]:
-    tree_id = _tree_id_for(user)
+def list_invites(house: HouseMember, db: DbSession) -> list[InviteRead]:
+    tree_id = house.tree.id
+    user = house.user
     query = (
         select(InviteToken)
         .where(InviteToken.tree_id == tree_id)
@@ -224,15 +219,17 @@ def list_invites(user: Member, db: DbSession) -> list[InviteRead]:
         .order_by(InviteToken.created_at.desc())
         .limit(100)
     )
-    if user.role != UserRole.TREE_ADMIN:
+    if not house.is_admin:
         query = query.where(InviteToken.created_by_user_id == user.id)
     return [invite_payload(invite) for invite in db.scalars(query).all()]
 
 
 @router.delete("/invites/{invite_id}", response_model=InviteRead)
 def revoke_invite(
-    invite_id: int, request: Request, user: Member, db: DbSession
+    invite_id: int, request: Request, house: HouseMember, db: DbSession
 ) -> InviteRead:
+    user = house.user
+    tree_id = house.tree.id
     invite = db.scalar(
         select(InviteToken)
         .where(InviteToken.id == invite_id)
@@ -243,9 +240,9 @@ def revoke_invite(
         )
         .with_for_update(of=InviteToken)
     )
-    if invite is None or invite.tree_id != _tree_id_for(user):
+    if invite is None or invite.tree_id != tree_id:
         raise HTTPException(status_code=404, detail="Invitation not found.")
-    if user.role != UserRole.TREE_ADMIN and invite.created_by_user_id != user.id:
+    if not house.is_admin and invite.created_by_user_id != user.id:
         raise HTTPException(status_code=403, detail="You cannot revoke this invitation.")
     if invite.used_at is not None:
         raise HTTPException(status_code=409, detail="This invitation was already used.")
@@ -269,14 +266,15 @@ def revoke_invite(
 
 @router.get("/requests", response_model=list[VouchRequestRead])
 def list_vouch_requests(
-    user: Member,
+    house: HouseMember,
     db: DbSession,
     status_filter: Literal["pending", "approved", "rejected", "all"] = Query(
         default="pending", alias="status"
     ),
     limit: int = 50,
 ) -> list[VouchRequestRead]:
-    tree_id = _tree_id_for(user)
+    tree_id = house.tree.id
+    user = house.user
     query = (
         select(VouchRequest)
         .where(VouchRequest.tree_id == tree_id)
@@ -300,10 +298,11 @@ def vouch_for_request(
     request_id: int,
     payload: VouchCreate,
     request: Request,
-    user: Member,
+    house: HouseMember,
     db: DbSession,
 ) -> VouchActionResponse:
-    tree_id = _tree_id_for(user)
+    user = house.user
+    tree_id = house.tree.id
     vouch_request = db.scalar(
         select(VouchRequest)
         .where(VouchRequest.id == request_id, VouchRequest.tree_id == tree_id)
@@ -324,7 +323,9 @@ def vouch_for_request(
         raise HTTPException(status_code=400, detail="You cannot vouch for your own request.")
 
     claimed_node = vouch_request.claimed_node
-    if db.scalar(select(User.id).where(User.family_node_id == claimed_node.id)) is not None:
+    if db.scalar(
+        select(FamilyMembership.id).where(FamilyMembership.node_id == claimed_node.id)
+    ) is not None:
         raise HTTPException(
             status_code=409,
             detail="This family place has already been claimed by someone else.",
@@ -352,13 +353,18 @@ def vouch_for_request(
         raise HTTPException(status_code=409, detail="You have already vouched for this request.") from None
 
     nodes = _load_nodes(db, tree_id)
-    anchored = any(
-        item.voucher.role == UserRole.TREE_ADMIN
-        or is_branch_relative(
-            item.voucher.family_node, claimed_node, nodes
-        )
-        for item in vouch_request.approvals
-    )
+    node_by_id = {node.id: node for node in nodes}
+    anchored = False
+    for item in vouch_request.approvals:
+        voter_membership = membership_for_tree(item.voucher, tree_id)
+        if voter_membership is None:
+            continue
+        voter_node = node_by_id.get(voter_membership.node_id)
+        if voter_membership.role == UserRole.TREE_ADMIN or is_branch_relative(
+            voter_node, claimed_node, nodes
+        ):
+            anchored = True
+            break
     approvals_count = len(vouch_request.approvals)
     promoted = False
     message = f"Vouch recorded. {max(0, 2 - approvals_count)} more needed."
@@ -366,8 +372,8 @@ def vouch_for_request(
     if approvals_count >= 2 and anchored:
         claimant = vouch_request.claimant
         conflicting = db.scalar(
-            select(User.id).where(
-                User.family_node_id == claimed_node.id, User.id != claimant.id
+            select(FamilyMembership.id).where(
+                FamilyMembership.node_id == claimed_node.id
             )
         )
         if conflicting is not None:
@@ -376,10 +382,8 @@ def vouch_for_request(
                 status_code=409,
                 detail="This family place was claimed by someone else while you were reviewing.",
             )
-        claimant.family_node_id = claimed_node.id
-        claimant.role = UserRole.MEMBER
-        claimant.status = UserStatus.ACTIVE
-        claimant.is_verified = True
+        had_memberships = bool(claimant.memberships)
+        add_membership(db, claimant, claimed_node, UserRole.MEMBER)
         vouch_request.status = VouchStatus.APPROVED
         vouch_request.decided_at = utcnow()
         vouch_request.decided_by_user_id = user.id
@@ -415,7 +419,10 @@ def vouch_for_request(
             tree_id=tree_id,
             target_type="user",
             target_id=vouch_request.claimant_user_id,
-            detail={"path": "two_person_vouch", "node": claimed_node.full_name},
+            detail={
+                "path": "multi_house_vouch" if had_memberships else "two_person_vouch",
+                "node": claimed_node.full_name,
+            },
             request=request,
         )
     db.commit()
@@ -431,10 +438,11 @@ def vouch_for_request(
 def reject_request(
     request_id: int,
     request: Request,
-    admin: AdminUser,
+    admin: HouseAdmin,
     db: DbSession,
 ) -> VouchRequestRead:
-    tree_id = _tree_id_for(admin)
+    admin_user = admin.user
+    tree_id = admin.tree.id
     vouch_request = db.scalar(
         select(VouchRequest)
         .where(VouchRequest.id == request_id, VouchRequest.tree_id == tree_id)
@@ -452,13 +460,17 @@ def reject_request(
 
     vouch_request.status = VouchStatus.REJECTED
     vouch_request.decided_at = utcnow()
-    vouch_request.decided_by_user_id = admin.id
-    vouch_request.claimant.status = UserStatus.REJECTED
-    vouch_request.claimant.role = UserRole.PENDING_VOUCH
+    vouch_request.decided_by_user_id = admin_user.id
+    claimant = vouch_request.claimant
+    if not claimant.memberships:
+        # Only a pure pending applicant is rejected globally. A member of other
+        # houses keeps their active account and primary membership untouched.
+        claimant.status = UserStatus.REJECTED
+        claimant.role = UserRole.PENDING_VOUCH
     record_audit(
         db,
         "lobby.rejected",
-        actor=admin,
+        actor=admin_user,
         tree_id=tree_id,
         target_type="vouch_request",
         target_id=vouch_request.id,
@@ -470,4 +482,4 @@ def reject_request(
     )
     db.commit()
     nodes = _load_nodes(db, tree_id)
-    return vouch_request_payload(vouch_request, admin, nodes)
+    return vouch_request_payload(vouch_request, admin_user, nodes)

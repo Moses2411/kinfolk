@@ -99,6 +99,9 @@ class FamilyTree(Base):
     posts: Mapped[list[FamilyPost]] = relationship(
         back_populates="tree", cascade="all, delete-orphan"
     )
+    stories: Mapped[list[FamilyStory]] = relationship(
+        back_populates="tree", cascade="all, delete-orphan"
+    )
     followers: Mapped[list[FamilyFollow]] = relationship(
         back_populates="tree", cascade="all, delete-orphan"
     )
@@ -189,6 +192,13 @@ class FamilyNode(Base):
         uselist=False,
         lazy="selectin",
     )
+    # Multi-house membership is the source of truth for who owns this place.
+    claim_membership: Mapped[FamilyMembership | None] = relationship(
+        back_populates="node",
+        uselist=False,
+        lazy="selectin",
+        cascade="all, delete",
+    )
     profile_photo: Mapped[MediaAsset | None] = relationship(
         "MediaAsset",
         primaryjoin="and_(MediaAsset.node_id == FamilyNode.id, MediaAsset.purpose == 'profile')",
@@ -213,6 +223,12 @@ class User(Base):
         enum_type(UserStatus), default=UserStatus.PENDING_VOUCH, nullable=False
     )
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Platform-level moderator (reviews public content reports). Independent of
+    # tree_admin, which is scoped to a single family house.
+    is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Incremented whenever credentials change; embedded in JWTs as "ver" and
+    # compared on every request so old sessions are revoked immediately.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     hometown: Mapped[str | None] = mapped_column(String(160), nullable=True)
     bio: Mapped[str | None] = mapped_column(Text, nullable=True)
     family_node_id: Mapped[int | None] = mapped_column(
@@ -227,11 +243,17 @@ class User(Base):
     family_node: Mapped[FamilyNode | None] = relationship(
         back_populates="claimed_by_user", foreign_keys=[family_node_id], lazy="joined"
     )
+    memberships: Mapped[list[FamilyMembership]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="FamilyMembership.joined_at",
+        lazy="selectin",
+    )
     posts: Mapped[list[FamilyPost]] = relationship(back_populates="author")
-    vouch_request: Mapped[VouchRequest | None] = relationship(
+    vouch_requests: Mapped[list[VouchRequest]] = relationship(
         back_populates="claimant",
         foreign_keys="VouchRequest.claimant_user_id",
-        uselist=False,
+        cascade="all, delete-orphan",
     )
     vouch_approvals: Mapped[list[VouchApproval]] = relationship(back_populates="voucher")
     follows: Mapped[list[FamilyFollow]] = relationship(
@@ -249,6 +271,43 @@ class User(Base):
     media_assets: Mapped[list[MediaAsset]] = relationship(
         back_populates="uploader", cascade="all, delete-orphan"
     )
+
+
+class FamilyMembership(Base):
+    """One account's place inside one family house.
+
+    A person may belong to several houses (for example their father's and
+    mother's bloodlines), each with its own house-scoped role and claimed node.
+    The legacy ``User.family_node_id`` / ``User.role`` columns remain synced to
+    the member's primary house for backward compatibility.
+    """
+
+    __tablename__ = "family_memberships"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tree_id", name="uq_family_memberships_user_tree"),
+        Index("ix_family_memberships_tree", "tree_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tree_id: Mapped[int] = mapped_column(
+        ForeignKey("family_trees.id", ondelete="CASCADE"), nullable=False
+    )
+    node_id: Mapped[int] = mapped_column(
+        ForeignKey("family_nodes.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    role: Mapped[UserRole] = mapped_column(
+        enum_type(UserRole), default=UserRole.MEMBER, nullable=False
+    )
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    user: Mapped[User] = relationship(back_populates="memberships", lazy="joined")
+    tree: Mapped[FamilyTree] = relationship(lazy="joined")
+    node: Mapped[FamilyNode] = relationship(back_populates="claim_membership")
 
 
 class InviteToken(Base):
@@ -292,10 +351,29 @@ class InviteToken(Base):
     used_by: Mapped[User | None] = relationship(foreign_keys=[used_by_user_id])
 
 
+class PasswordResetToken(Base):
+    """A single-use, expiring password reset token (only its digest is stored)."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(lazy="joined")
+
+
 class VouchRequest(Base):
     __tablename__ = "vouch_requests"
     __table_args__ = (
-        UniqueConstraint("claimant_user_id", name="uq_vouch_requests_claimant"),
+        UniqueConstraint(
+            "tree_id", "claimant_user_id", name="uq_vouch_requests_tree_claimant"
+        ),
         Index("ix_vouch_requests_status", "tree_id", "status"),
     )
 
@@ -320,7 +398,7 @@ class VouchRequest(Base):
     )
 
     claimant: Mapped[User] = relationship(
-        back_populates="vouch_request", foreign_keys=[claimant_user_id], lazy="joined"
+        back_populates="vouch_requests", foreign_keys=[claimant_user_id], lazy="joined"
     )
     claimed_node: Mapped[FamilyNode] = relationship(foreign_keys=[claimed_node_id], lazy="joined")
     decided_by: Mapped[User | None] = relationship(foreign_keys=[decided_by_user_id])
@@ -440,6 +518,39 @@ class MediaAsset(Base):
     post: Mapped[FamilyPost | None] = relationship(back_populates="media")
 
 
+class FamilyStory(Base):
+    """A short-lived family story that disappears 24 hours after posting.
+
+    Stories are deliberately separate from :class:`FamilyPost`: posts are the
+    permanent family archive with comments and reactions, while stories are
+    quick photo/caption moments shared with one house for a single day.
+    """
+
+    __tablename__ = "family_stories"
+    __table_args__ = (
+        Index("ix_family_stories_tree_expires", "tree_id", "expires_at"),
+        Index("ix_family_stories_tree_author", "tree_id", "author_user_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tree_id: Mapped[int] = mapped_column(
+        ForeignKey("family_trees.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    author_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    media_id: Mapped[int | None] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True, unique=True
+    )
+    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    tree: Mapped[FamilyTree] = relationship(back_populates="stories")
+    author: Mapped[User] = relationship(lazy="joined")
+    media: Mapped[MediaAsset | None] = relationship(foreign_keys=[media_id], lazy="joined")
+
+
 class StoryReaction(Base):
     __tablename__ = "story_reactions"
     __table_args__ = (UniqueConstraint("post_id", "user_id", name="uq_story_reactions_post_user"),)
@@ -476,6 +587,8 @@ class StoryComment(Base):
         ForeignKey("story_comments.id", ondelete="CASCADE"), nullable=True
     )
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     post: Mapped[FamilyPost] = relationship(back_populates="comments")
@@ -526,7 +639,51 @@ class PostReport(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+    # open -> dismissed | actioned
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)
+    action_taken: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    post: Mapped[FamilyPost] = relationship(lazy="joined")
+    reporter: Mapped[User] = relationship(foreign_keys=[user_id], lazy="joined")
+    resolved_by: Mapped[User | None] = relationship(
+        foreign_keys=[resolved_by_user_id], lazy="joined"
+    )
+
+
+class CommentReport(Base):
+    __tablename__ = "comment_reports"
+    __table_args__ = (
+        UniqueConstraint("comment_id", "user_id", name="uq_comment_reports_comment_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    comment_id: Mapped[int] = mapped_column(
+        ForeignKey("story_comments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)
+    action_taken: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    comment: Mapped[StoryComment] = relationship(lazy="joined")
+    reporter: Mapped[User] = relationship(foreign_keys=[user_id], lazy="joined")
+    resolved_by: Mapped[User | None] = relationship(
+        foreign_keys=[resolved_by_user_id], lazy="joined"
+    )
 
 
 class AuditLog(Base):

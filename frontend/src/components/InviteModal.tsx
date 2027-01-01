@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { useAuth } from "../lib/auth";
 import type { TreePayload } from "../lib/types";
+import { ShieldIcon } from "./icons";
+import { Modal } from "./Modal";
 import { useToast } from "./Toast";
 
 interface InviteModalProps {
@@ -22,7 +23,6 @@ const GENDERS = [
 ];
 
 export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
-  const { user } = useAuth();
   const { push } = useToast();
   const [mode, setMode] = useState<"existing" | "new">("existing");
   const [creating, setCreating] = useState(false);
@@ -33,6 +33,8 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
     name: "",
     gender: "other",
     birth_order: "",
+    spouse_name: "",
+    is_twin: false,
     relationship: "",
     story: "",
   });
@@ -41,7 +43,7 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
 
   // Nodes under which the viewer is allowed to add a new person.
   const allowedParents = useMemo(() => {
-    const viewerNodeId = user?.family_node_id ?? null;
+    const viewerNodeId = tree.viewer_node_id;
     const all = new Set(tree.nodes.map((n) => n.id));
     if (tree.viewer_is_admin) return all;
     if (!viewerNodeId) return new Set<number>();
@@ -57,7 +59,7 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
       }
     }
     return set;
-  }, [tree, user?.family_node_id]);
+  }, [tree]);
 
   const parentOptions = useMemo(
     () => tree.nodes.filter((n) => allowedParents.has(n.id)).sort((a, b) => a.generation - b.generation || a.birth_order - b.birth_order),
@@ -93,6 +95,8 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
           new_place_name: newForm.name.trim(),
           new_place_gender: newForm.gender,
           new_place_birth_order: newForm.birth_order ? Number(newForm.birth_order) : undefined,
+          new_place_spouse_name: newForm.spouse_name.trim() || undefined,
+          new_place_is_twin: newForm.is_twin,
           invited_relationship: newForm.relationship.trim() || undefined,
           invitation_story: newForm.story.trim() || undefined,
         },
@@ -113,11 +117,17 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
   const encSubject = encodeURIComponent(`You're invited to the ${tree.name} family tree`);
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2 style={{ marginBottom: 4 }}>Invite your family</h2>
+    <Modal onClose={onClose} labelledBy="invite-title">
+        <div className="modal__head">
+          <div>
+            <p className="eyebrow"><ShieldIcon size={14} /> Family only</p>
+            <h2 id="invite-title">Invite your family</h2>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+        </div>
         <p className="muted small" style={{ marginBottom: 14 }}>
-          Place them exactly where they belong on the tree, then send the link.
+          Place them exactly where they belong on the tree, then send the link. Only the person who
+          claims it can see inside your house.
         </p>
 
         {created ? (
@@ -205,6 +215,15 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
                   <label>Their name</label>
                   <input className="input" value={newForm.name} onChange={(e) => setNewForm((f) => ({ ...f, name: e.target.value }))} placeholder="Full name" />
                 </div>
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label>Partner or spouse (optional)</label>
+                  <input
+                    className="input"
+                    value={newForm.spouse_name}
+                    onChange={(e) => setNewForm((f) => ({ ...f, spouse_name: e.target.value }))}
+                    placeholder="e.g. Adaeze Okonkwo"
+                  />
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                   <div className="field" style={{ marginBottom: 0 }}>
                     <label>Gender</label>
@@ -221,6 +240,17 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
                     <input className="input" type="number" min={1} max={99} value={newForm.birth_order} onChange={(e) => setNewForm((f) => ({ ...f, birth_order: e.target.value }))} />
                   </div>
                 </div>
+                <label className="check-field">
+                  <input
+                    type="checkbox"
+                    checked={newForm.is_twin}
+                    onChange={(e) => setNewForm((f) => ({ ...f, is_twin: e.target.checked }))}
+                  />
+                  <span>
+                    <b>Twin</b>
+                    <small>Mark this place as part of a twin pair.</small>
+                  </span>
+                </label>
                 <div className="field" style={{ marginBottom: 0 }}>
                   <label>Who are they to the family? (optional)</label>
                   <input className="input" value={newForm.relationship} onChange={(e) => setNewForm((f) => ({ ...f, relationship: e.target.value }))} placeholder="e.g. My younger brother" />
@@ -236,7 +266,6 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
             )}
           </>
         )}
-      </div>
-    </div>
+    </Modal>
   );
 }

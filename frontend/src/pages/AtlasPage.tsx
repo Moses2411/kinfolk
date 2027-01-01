@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ConstellationBackdrop } from "../components/Brand";
+import { FoundHouseModal } from "../components/FoundHouseModal";
+import { HouseCard } from "../components/HouseCard";
+import { useToast } from "../components/Toast";
+import { ArrowRightIcon, PlusIcon, SearchIcon, ShieldIcon, SparkIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { DirectoryFamilyCard, FamilyDirectoryResponse } from "../lib/types";
-import { useToast } from "../components/Toast";
-import { FoundHouseModal } from "../components/FoundHouseModal";
 
 const SORTS = [
   { value: "legacy", label: "Legacy" },
@@ -21,31 +24,44 @@ export function AtlasPage() {
 
   const [sort, setSort] = useState("legacy");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [items, setItems] = useState<DirectoryFamilyCard[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
   const [founding, setFounding] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const load = useCallback(
     async (nextOffset: number, reset: boolean) => {
-      reset ? setLoading(true) : setLoadingMore(true);
+      if (reset) {
+        setLoading(true);
+        setError("");
+      } else {
+        setLoadingMore(true);
+      }
       try {
         const res = await api<FamilyDirectoryResponse>("/discover/families", {
-          params: { sort, q: query || undefined, limit: 24, offset: nextOffset },
+          params: { sort, q: debouncedQuery || undefined, limit: 24, offset: nextOffset },
         });
         setItems((prev) => (reset ? res.items : [...prev, ...res.items]));
         setTotal(res.total);
         setOffset(nextOffset + res.items.length);
-      } catch {
-        /* ignore */
+      } catch (err) {
+        if (reset) setError(err instanceof Error ? err.message : "The Atlas could not be reached.");
+        else push(err instanceof Error ? err.message : "Could not load more houses.", "error");
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [sort, query]
+    [sort, debouncedQuery, push]
   );
 
   useEffect(() => {
@@ -54,42 +70,98 @@ export function AtlasPage() {
 
   async function toggleFollow(card: DirectoryFamilyCard) {
     if (!user) {
-      navigate("/auth");
+      navigate("/auth?next=%2Fatlas");
       return;
     }
+    if (user.status === "pending_vouch") {
+      push("You can follow houses once your family vouches for you.");
+      navigate("/lobby");
+      return;
+    }
+    if (user.status !== "active") return;
     try {
       const res = await api<{ following: boolean; followers: number }>(
         `/discover/families/${card.slug}/follow`,
         { method: "POST" }
       );
       setItems((prev) =>
-        prev.map((c) => (c.slug === card.slug ? { ...c, is_following: res.following, followers: res.followers } : c))
+        prev.map((item) =>
+          item.slug === card.slug
+            ? { ...item, is_following: res.following, followers: res.followers }
+            : item
+        )
       );
+      if (res.following) push(`You’re now following ${card.name}.`);
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not follow.", "error");
+      push(err instanceof Error ? err.message : "Could not update follow.", "error");
     }
   }
 
-  return (
-    <div className="shell">
-      <div className="page-head" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
-        <div>
-          <h1>The Heritage Atlas</h1>
-          <p>A ranked directory of family houses — find yours, follow the ones you love.</p>
-        </div>
-        {user?.is_explorer && (
-          <button className="btn btn--primary" onClick={() => setFounding(true)}>
-            Found a family house
-          </button>
-        )}
-      </div>
+  const isPending = user?.status === "pending_vouch";
+  const isActive = user?.status === "active";
+  const hasHouse = (user?.memberships ?? []).length > 0;
 
-      <div className="filters">
-        <input className="input" placeholder="Search by name, hometown or motto…" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div className="segmented">
-          {SORTS.map((s) => (
-            <button key={s.value} className={sort === s.value ? "active" : ""} onClick={() => setSort(s.value)}>
-              {s.label}
+  return (
+    <div className="shell atlas">
+      <section className="atlas-hero">
+        <ConstellationBackdrop className="atlas-hero__constellation" />
+        <div className="atlas-hero__copy">
+          <p className="eyebrow eyebrow--light"><SparkIcon size={14} /> The Heritage Atlas</p>
+          <h1>Discover families. <em>Follow their posts.</em></h1>
+          <p className="lede">
+            A living directory of family houses who chose to open their doors. Read their public
+            posts, follow the houses that move you, and find a branch you might belong to.
+          </p>
+          <div className="atlas-hero__actions">
+            {!user && (
+              <>
+                <Link to="/auth?mode=signup" className="btn btn--gold">
+                  Start your family house <ArrowRightIcon size={16} />
+                </Link>
+                <Link to="/auth?next=%2Fatlas" className="btn btn--outline-light">
+                  Sign in to follow
+                </Link>
+              </>
+            )}
+            {isActive && (
+              <button type="button" className="btn btn--gold" onClick={() => setFounding(true)}>
+                <PlusIcon size={16} /> {hasHouse ? "Found another house" : "Found a family house"}
+              </button>
+            )}
+            {isPending && (
+              <Link to="/lobby" className="btn btn--gold">
+                <ShieldIcon size={16} /> Go to the waiting room
+              </Link>
+            )}
+          </div>
+        </div>
+        <div className="atlas-hero__count" aria-live="polite">
+          <b>{loading ? "…" : total}</b>
+          <span>{total === 1 ? "family house" : "family houses"} open to the world</span>
+        </div>
+      </section>
+
+      <div className="filters filters--atlas">
+        <div className="search-field">
+          <SearchIcon size={18} />
+          <input
+            className="input"
+            placeholder="Search by name, hometown or motto…"
+            aria-label="Search family houses"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <div className="segmented" role="group" aria-label="Sort family houses">
+          {SORTS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={sort === option.value ? "active" : ""}
+              onClick={() => setSort(option.value)}
+              aria-pressed={sort === option.value}
+            >
+              {option.label}
             </button>
           ))}
         </div>
@@ -97,14 +169,35 @@ export function AtlasPage() {
 
       {loading ? (
         <div className="house-grid">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="skeleton" style={{ height: 190 }} />
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div className="house-card house-card--skeleton" key={index} aria-hidden="true">
+              <div className="skeleton skeleton--cover" />
+              <div className="skeleton skeleton--line" />
+              <div className="skeleton skeleton--line skeleton--short" />
+            </div>
           ))}
         </div>
+      ) : error ? (
+        <div className="state-card state-card--error" role="alert">
+          <h3>We couldn’t open the Atlas.</h3>
+          <p className="muted">{error}</p>
+          <button type="button" className="btn btn--primary" onClick={() => load(0, true)}>
+            Try again
+          </button>
+        </div>
       ) : items.length === 0 ? (
-        <div className="empty">
-          <h3>No houses match</h3>
-          <p>Try a different name, hometown or motto.</p>
+        <div className="state-card">
+          <span className="state-card__icon"><SearchIcon size={26} /></span>
+          <h3>No houses match “{debouncedQuery}”.</h3>
+          <p className="muted">Try a different name, hometown or motto — or be the first to plant this branch of the Atlas.</p>
+          <div className="state-card__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setQuery("")}>
+              Clear search
+            </button>
+            {!user && (
+              <Link to="/auth?mode=signup" className="btn btn--primary">Found your family house</Link>
+            )}
+          </div>
         </div>
       ) : (
         <>
@@ -114,72 +207,44 @@ export function AtlasPage() {
             ))}
           </div>
           {offset < total && (
-            <button className="btn btn--ghost btn--block" style={{ marginTop: 20 }} onClick={() => load(offset, false)} disabled={loadingMore}>
-              {loadingMore ? "Loading…" : "Load more houses"}
+            <button
+              type="button"
+              className="btn btn--ghost btn--block"
+              style={{ marginTop: 20 }}
+              onClick={() => load(offset, false)}
+              disabled={loadingMore}
+            >
+              {loadingMore ? "Loading…" : `Load more houses (${total - offset} remaining)`}
             </button>
           )}
         </>
       )}
 
+      {!user && (
+        <section className="atlas-invite">
+          <div>
+            <p className="eyebrow"><SparkIcon size={14} /> Is your family here?</p>
+            <h2>Every house in the Atlas began with one name.</h2>
+            <p className="muted small">
+              Create a free account to follow houses, then found your own family house when you’re
+              ready. You decide who sees it — and when.
+            </p>
+          </div>
+          <Link to="/auth?mode=signup" className="btn btn--primary btn--lg">
+            Begin your family story <ArrowRightIcon size={17} />
+          </Link>
+        </section>
+      )}
+
       {founding && (
         <FoundHouseModal
           onClose={() => setFounding(false)}
-          onCreated={(slug) => navigate(`/families/${slug}`)}
+          onCreated={() => {
+            setFounding(false);
+            navigate("/tree?welcome=1");
+          }}
         />
       )}
-    </div>
-  );
-}
-
-function HouseCard({ card, onFollow }: { card: DirectoryFamilyCard; onFollow: (card: DirectoryFamilyCard) => void }) {
-  const crest = card.name
-    .replace(/^(The )/i, "")
-    .split(/[\s–-]+/)
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
-  return (
-    <div className="house-card">
-      <Link to={`/families/${card.slug}`} className={`house-card__cover cover-${card.cover_theme}`}>
-        {card.photo_thumb_url ? (
-          <img
-            src={card.photo_thumb_url}
-            alt=""
-            style={{ width: 56, height: 56, borderRadius: "50%", objectFit: "cover", border: "2px solid rgba(255,255,255,0.65)" }}
-          />
-        ) : (
-          <span className="house-card__crest">{crest}</span>
-        )}
-      </Link>
-      <div>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-          <h3>
-            <Link to={`/families/${card.slug}`} style={{ color: "inherit", textDecoration: "none" }}>
-              {card.name}
-            </Link>
-          </h3>
-          {card.is_featured && <span className="badge badge--discover">Featured</span>}
-        </div>
-        {card.motto && <div className="motto">“{card.motto}”</div>}
-        <div className="small muted" style={{ marginTop: 4 }}>
-          {card.hometown}
-          {card.founded_year ? ` · est. ${card.founded_year}` : ""}
-        </div>
-      </div>
-      <div className="house-card__meta">
-        <span><b>{card.generations}</b> gen</span>
-        <span><b>{card.lives}</b> lives</span>
-        <span><b>{card.branches}</b> branches</span>
-        <span><b>{card.followers}</b> followers</span>
-      </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className={`btn btn--sm ${card.is_following ? "btn--subtle" : "btn--primary"}`} onClick={() => onFollow(card)}>
-          {card.is_following ? "Following ✓" : "Follow"}
-        </button>
-        <span className="small muted">Legacy rank #{card.legacy_rank}</span>
-      </div>
     </div>
   );
 }

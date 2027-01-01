@@ -68,9 +68,11 @@ class LoginRequest(APIModel):
 
 class ClaimInviteRequest(APIModel):
     token: str = Field(min_length=16, max_length=128)
-    full_name: DisplayName
-    email: EmailAddress
-    password: Password
+    # New-account claims supply these; signed-in members only need the token
+    # (and the kinship answer when the invitation asks for one).
+    full_name: DisplayName | None = None
+    email: EmailAddress | None = None
+    password: Password | None = None
     kinship_answer: str | None = Field(default=None, max_length=255)
 
 
@@ -103,6 +105,17 @@ class NodeBrief(BaseModel):
     photo_thumb_url: str | None = None
 
 
+class MembershipRead(BaseModel):
+    tree_id: int
+    tree_slug: str
+    tree_name: str
+    tree_visibility: FamilyVisibility = FamilyVisibility.PRIVATE
+    cover_theme: str = "ochre"
+    role: UserRole
+    node: NodeBrief | None = None
+    joined_at: UtcTime
+
+
 class UserProfile(BaseModel):
     id: int
     email: str
@@ -112,8 +125,10 @@ class UserProfile(BaseModel):
     is_verified: bool
     is_admin: bool
     is_explorer: bool = False
+    is_platform_admin: bool = False
     family_node_id: int | None
     node: NodeBrief | None = None
+    memberships: list[MembershipRead] = Field(default_factory=list)
     hometown: str | None = None
     bio: str | None = None
     created_at: UtcTime
@@ -175,6 +190,7 @@ class TreeNode(BaseModel):
     photo_thumb_url: str | None = None
     claimed: bool = False
     member_name: str | None = None
+    is_you: bool = False
     branch_id: int | None = None
     relationship: str | None = None
     can_manage: bool = False
@@ -194,6 +210,8 @@ class PublicNode(BaseModel):
     twin_group: str | None = None
     spouse_name: str | None = None
     parent_node_id: int | None = None
+    birth_year: int | None = None
+    death_year: int | None = None
     photo_url: str | None = None
     photo_thumb_url: str | None = None
     claimed: bool = False
@@ -249,6 +267,8 @@ class TreePayload(BaseModel):
     stats: TreeStats
     active_branches: list[BranchActivity] = Field(default_factory=list)
     story_nodes: list[StoryNode] = Field(default_factory=list)
+    viewer_node_id: int | None = None
+    viewer_role: UserRole | None = None
     viewer_is_admin: bool = False
     viewer_can_manage_settings: bool = False
 
@@ -523,15 +543,51 @@ class HomePostRead(BaseModel):
     tree_id: int
     tree_name: str
     tree_slug: str
+    tree_visibility: FamilyVisibility = FamilyVisibility.PRIVATE
     cover_theme: str = "ochre"
     source: Literal["family", "following", "discover"]
     is_mine: bool = False
     can_delete: bool = False
+    viewer_follows: bool = False
 
 
 class HomeFeedResponse(BaseModel):
     items: list[HomePostRead]
     next_cursor: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# 24-hour stories (ephemeral, house-only — separate from permanent posts)
+# ---------------------------------------------------------------------------
+class StoryCreate(APIModel):
+    caption: str | None = Field(default=None, max_length=280)
+    media_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_story_content(self) -> "StoryCreate":
+        cleaned = (self.caption or "").strip()
+        self.caption = cleaned or None
+        if self.caption is None and self.media_id is None:
+            raise ValueError("Add a photograph or a caption before sharing your story.")
+        return self
+
+
+class StoryRead(BaseModel):
+    id: int
+    tree_id: int
+    caption: str | None = None
+    media: MediaRead | None = None
+    author_id: int
+    author_name: str
+    author_photo_url: str | None = None
+    created_at: UtcTime
+    expires_at: UtcTime
+    is_mine: bool = False
+    can_delete: bool = False
+
+
+class StoryListResponse(BaseModel):
+    items: list[StoryRead]
 
 
 class AuditLogRead(BaseModel):
@@ -578,6 +634,28 @@ class ProfileUpdate(APIModel):
 
 class PasswordChange(APIModel):
     current_password: str = Field(min_length=1, max_length=128)
+    new_password: Password
+
+
+class PasswordChangeResponse(TokenResponse):
+    """Password changed: older sessions are revoked and a fresh token is issued."""
+
+    message: str = "Password updated."
+
+
+class ForgotPasswordRequest(APIModel):
+    email: EmailAddress
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+    # Only populated in local development with the console email backend so
+    # the reset link can be tested without a mail server. Never set in production.
+    dev_reset_url: str | None = None
+
+
+class ResetPasswordRequest(APIModel):
+    token: str = Field(min_length=16, max_length=128)
     new_password: Password
 
 
@@ -629,6 +707,43 @@ class FamilyDirectoryResponse(BaseModel):
     offset: int
 
 
+class FollowingResponse(BaseModel):
+    items: list[DirectoryFamilyCard]
+
+
+class AtlasStats(BaseModel):
+    houses: int = 0
+    lives: int = 0
+    generations: int = 0
+    stories: int = 0
+    members: int = 0
+    followers: int = 0
+
+
+class AtlasStoryCard(BaseModel):
+    id: int
+    title: str
+    body: str
+    category: PostCategory
+    author_name: str
+    tree_id: int
+    tree_name: str
+    tree_slug: str
+    cover_theme: str = "ochre"
+    image_url: str | None = None
+    created_at: UtcTime
+    reactions: int = 0
+    comments_count: int = 0
+
+
+class AtlasHighlightsResponse(BaseModel):
+    """Public landing-page payload: platform totals, featured houses and fresh stories."""
+
+    stats: AtlasStats
+    featured: list[DirectoryFamilyCard] = Field(default_factory=list)
+    stories: list[AtlasStoryCard] = Field(default_factory=list)
+
+
 class GenerationSlice(BaseModel):
     generation: int
     label: str
@@ -648,6 +763,7 @@ class PublicStoryRead(BaseModel):
     title: str
     body: str
     category: PostCategory
+    author_id: int | None = None
     author_name: str
     author_photo_url: str | None = None
     branch_name: str | None = None
@@ -668,6 +784,7 @@ class FamilyProfileResponse(BaseModel):
     viewer_following: bool = False
     viewer_can_join: bool = False
     viewer_is_member: bool = False
+    viewer_request_pending: bool = False
     unclaimed_lives: int = 0
 
 
@@ -709,4 +826,44 @@ class StoryCommentCreate(APIModel):
 
 
 class MessageResponse(BaseModel):
+    message: str
+
+
+# ---------------------------------------------------------------------------
+# Moderation (platform admins)
+# ---------------------------------------------------------------------------
+class ModerationReportRead(BaseModel):
+    id: int
+    kind: Literal["post", "comment"]
+    target_id: int
+    reason: str
+    status: Literal["open", "dismissed", "actioned"]
+    action_taken: str | None = None
+    resolution_note: str | None = None
+    created_at: UtcTime
+    resolved_at: UtcTime | None = None
+    resolved_by_name: str | None = None
+    reporter_name: str
+    reporter_email: str
+    post_id: int | None = None
+    post_title: str | None = None
+    tree_name: str | None = None
+    tree_slug: str | None = None
+    excerpt: str | None = None
+    author_name: str | None = None
+    content_visible: bool = True
+
+
+class ModerationListResponse(BaseModel):
+    items: list[ModerationReportRead]
+    open_count: int
+
+
+class ModerationActionRequest(APIModel):
+    action: Literal["dismiss", "remove"]
+    note: str | None = Field(default=None, max_length=600)
+
+
+class ModerationActionResponse(BaseModel):
+    report: ModerationReportRead
     message: str

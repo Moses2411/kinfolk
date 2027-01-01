@@ -32,7 +32,7 @@ async def upload_photo(
     file: Annotated[UploadFile, File(description="A JPEG, PNG or WebP photograph")],
     user: Member,
     db: DbSession,
-    purpose: Literal["post", "profile", "tree"] = "post",
+    purpose: Literal["post", "profile", "tree", "story"] = "post",
 ) -> MediaRead:
     max_bytes = settings.media_max_upload_mb * 1024 * 1024
     data = await file.read(max_bytes + 1)

@@ -30,6 +30,17 @@ export interface NodeBrief {
   photo_thumb_url: string | null;
 }
 
+export interface MembershipRead {
+  tree_id: number;
+  tree_slug: string;
+  tree_name: string;
+  tree_visibility: Visibility;
+  cover_theme: string;
+  role: "tree_admin" | "member";
+  node: NodeBrief | null;
+  joined_at: string;
+}
+
 export interface UserProfile {
   id: number;
   email: string;
@@ -39,8 +50,10 @@ export interface UserProfile {
   is_verified: boolean;
   is_admin: boolean;
   is_explorer: boolean;
+  is_platform_admin: boolean;
   family_node_id: number | null;
   node: NodeBrief | null;
+  memberships: MembershipRead[];
   hometown: string | null;
   bio: string | null;
   created_at: string;
@@ -79,6 +92,7 @@ export interface TreeNode extends NodeBrief {
   member_name: string | null;
   branch_id: number | null;
   relationship: string | null;
+  is_you: boolean;
   can_manage: boolean;
   can_invite: boolean;
   can_add_child: boolean;
@@ -129,6 +143,8 @@ export interface TreePayload {
   stats: TreeStats;
   active_branches: BranchActivity[];
   story_nodes: StoryNode[];
+  viewer_node_id: number | null;
+  viewer_role: "tree_admin" | "member" | null;
   viewer_is_admin: boolean;
   viewer_can_manage_settings: boolean;
 }
@@ -174,15 +190,36 @@ export interface HomePostRead {
   tree_id: number;
   tree_name: string;
   tree_slug: string;
+  tree_visibility: Visibility;
   cover_theme: string;
   source: PostSource;
   is_mine: boolean;
   can_delete: boolean;
+  viewer_follows: boolean;
 }
 
 export interface HomeFeedResponse {
   items: HomePostRead[];
   next_cursor: number | null;
+}
+
+/** A 24-hour house story. Separate from permanent feed posts. */
+export interface FamilyStoryRead {
+  id: number;
+  tree_id: number;
+  caption: string | null;
+  media: MediaRead | null;
+  author_id: number;
+  author_name: string;
+  author_photo_url: string | null;
+  created_at: string;
+  expires_at: string;
+  is_mine: boolean;
+  can_delete: boolean;
+}
+
+export interface StoryListResponse {
+  items: FamilyStoryRead[];
 }
 
 export interface DirectoryFamilyCard {
@@ -220,6 +257,149 @@ export interface FamilyDirectoryResponse {
   offset: number;
 }
 
+export interface FollowingResponse {
+  items: DirectoryFamilyCard[];
+}
+
+export interface AtlasStats {
+  houses: number;
+  lives: number;
+  generations: number;
+  stories: number;
+  members: number;
+  followers: number;
+}
+
+export interface AtlasStoryCard {
+  id: number;
+  title: string;
+  body: string;
+  category: Category;
+  author_name: string;
+  tree_id: number;
+  tree_name: string;
+  tree_slug: string;
+  cover_theme: string;
+  image_url: string | null;
+  created_at: string;
+  reactions: number;
+  comments_count: number;
+}
+
+export interface AtlasHighlights {
+  stats: AtlasStats;
+  featured: DirectoryFamilyCard[];
+  stories: AtlasStoryCard[];
+}
+
+export interface PasswordChangeResponse extends TokenResponse {
+  message: string;
+}
+
+export interface ForgotPasswordResponse {
+  message: string;
+  dev_reset_url: string | null;
+}
+
+export interface PublicTreeNode {
+  id: number;
+  full_name: string;
+  gender: string | null;
+  generation: number;
+  birth_order: number;
+  seniority_rank: number | null;
+  seniority_label: string | null;
+  is_twin: boolean;
+  twin_group: string | null;
+  spouse_name: string | null;
+  parent_node_id: number | null;
+  birth_year: number | null;
+  death_year: number | null;
+  photo_url: string | null;
+  photo_thumb_url: string | null;
+  claimed: boolean;
+}
+
+export interface PublicTreePayload {
+  tree_id: number;
+  name: string;
+  description: string | null;
+  roots: PublicTreeNode[];
+  branches: { node: PublicTreeNode; children: PublicTreeNode[] }[];
+  nodes: PublicTreeNode[];
+  twin_groups: Record<string, number[]>;
+  stats: TreeStats;
+}
+
+export interface ApprovalSummary {
+  id: number;
+  voter_name: string;
+  voter_node: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface VouchRequest {
+  id: number;
+  claimant_id: number;
+  claimant_name: string;
+  claimant_email: string;
+  claimant_node: NodeBrief | null;
+  claimed_node: NodeBrief;
+  relationship_note: string | null;
+  status: "pending" | "approved" | "rejected";
+  approvals_required: number;
+  approvals_count: number;
+  approvals: ApprovalSummary[];
+  has_anchor_vouch: boolean;
+  viewer_has_vouched: boolean;
+  can_vouch: boolean;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface VouchActionResponse {
+  request: VouchRequest;
+  promoted: boolean;
+  message: string;
+}
+
+export interface LobbyJoinResponse extends TokenResponse {
+  request_id: number;
+}
+
+export interface ModerationReport {
+  id: number;
+  kind: "post" | "comment";
+  target_id: number;
+  reason: string;
+  status: "open" | "dismissed" | "actioned";
+  action_taken: string | null;
+  resolution_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by_name: string | null;
+  reporter_name: string;
+  reporter_email: string;
+  post_id: number | null;
+  post_title: string | null;
+  tree_name: string | null;
+  tree_slug: string | null;
+  excerpt: string | null;
+  author_name: string | null;
+  content_visible: boolean;
+}
+
+export interface ModerationListResponse {
+  items: ModerationReport[];
+  open_count: number;
+}
+
+export interface ModerationActionResponse {
+  report: ModerationReport;
+  message: string;
+}
+
 export interface GenerationSlice {
   generation: number;
   label: string;
@@ -239,6 +419,7 @@ export interface PublicStory {
   title: string;
   body: string;
   category: Category;
+  author_id: number | null;
   author_name: string;
   author_photo_url: string | null;
   branch_name: string | null;
@@ -259,6 +440,7 @@ export interface FamilyProfile {
   viewer_following: boolean;
   viewer_can_join: boolean;
   viewer_is_member: boolean;
+  viewer_request_pending: boolean;
   unclaimed_lives: number;
 }
 
@@ -279,9 +461,11 @@ export interface LobbyStatus {
   status: "pending_vouch" | "active" | "rejected" | "none";
   request_id: number | null;
   claimed_node: NodeBrief | null;
+  submitted_at: string | null;
   message: string;
   approvals_required: number;
   approvals_count: number;
+  approvals: ApprovalSummary[];
 }
 
 export interface PublicInvite {
@@ -297,8 +481,10 @@ export interface PublicInvite {
     is_twin: boolean;
     spouse_name: string | null;
     parent_node_id: number | null;
+    birth_year: number | null;
+    death_year: number | null;
     photo_url: string | null;
-    claimed: boolean;
+    photo_thumb_url: string | null;
   };
   challenge_question: string | null;
   requires_answer: boolean;

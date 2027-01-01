@@ -49,6 +49,24 @@ export function categoryLabel(category: string): string {
   return CATEGORY_LABELS[category] ?? category;
 }
 
+const GENERATION_NAMES = [
+  "Founding generation",
+  "First generation",
+  "Second generation",
+  "Third generation",
+  "Fourth generation",
+  "Fifth generation",
+];
+
+export function generationPosition(generation: number): string {
+  if (generation === 0) return "Root of the family";
+  if (generation === 1) return "Child of the root";
+  if (generation === 2) return "Grandchild";
+  if (generation === 3) return "Great-grandchild";
+  if (generation < GENERATION_NAMES.length) return GENERATION_NAMES[generation];
+  return `Generation ${generation + 1}`;
+}
+
 export function bodySnippet(body: string, length = 220): string {
   const flat = body.replace(/\s+/g, " ").trim();
   return flat.length > length ? flat.slice(0, length).trimEnd() + "…" : flat;

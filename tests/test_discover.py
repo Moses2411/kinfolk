@@ -216,13 +216,28 @@ def test_explorer_can_found_a_new_house_and_becomes_its_admin(client, public_atl
     assert refreshed_profile["family"]["lives"] == 3
     assert refreshed_profile["family"]["generations"] == 2
 
-    # The new admin already belongs to a house and cannot found a second one.
+    # An active member can found another house and keep both memberships.
     second = client.post(
         "/api/discover/families",
         json={"name": "Another House", "hometown": "York"},
         headers=auth(token),
     )
-    assert second.status_code == 403
+    assert second.status_code == 201, second.text
+    assert second.json()["slug"] == "another-house"
+    memberships = client.get("/api/auth/me", headers=auth(token)).json()["memberships"]
+    assert {item["tree_slug"] for item in memberships} == {
+        "the-stone-hale-house",
+        "another-house",
+    }
+    # Without an explicit house the primary house remains the active one.
+    assert client.get("/api/tree", headers=auth(token)).json()["slug"] == "the-stone-hale-house"
+    assert (
+        client.get(
+            "/api/tree",
+            headers={**auth(token), "X-House": "another-house"},
+        ).json()["slug"]
+        == "another-house"
+    )
 
 
 def test_explorer_login_returns_explorer_profile(client, public_atlas):

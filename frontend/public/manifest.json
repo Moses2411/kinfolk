@@ -1,27 +1,27 @@
 {
-  "name": "KinFolk · Family Heritage Network",
+  "name": "KinFolk — The living constellation of your family",
   "short_name": "KinFolk",
-  "description": "The living heritage tree, photo feed and family discovery atlas.",
+  "description": "Keep every name, tell every story and connect every generation. Private family houses, a kinship-verified tree and the open Heritage Atlas.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#f5f0e7",
-  "theme_color": "#241c16",
+  "background_color": "#f6f2ea",
+  "theme_color": "#0f3026",
   "lang": "en",
   "dir": "ltr",
-  "categories": ["lifestyle", "social", "family"],
+  "categories": ["lifestyle", "social", "education"],
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "/icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "shortcuts": [
     { "name": "Home", "short_name": "Home", "url": "/", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "The Lineage", "short_name": "Lineage", "url": "/tree", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "The Heritage Atlas", "short_name": "Atlas", "url": "/atlas", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Heritage Atlas", "short_name": "Atlas", "url": "/atlas", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "The Lineage", "short_name": "Lineage", "url": "/tree", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

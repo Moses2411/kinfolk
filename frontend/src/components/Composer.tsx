@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { MediaRead, PostRead, TreePayload } from "../lib/types";
 import { Avatar } from "./Avatar";
+import { Modal } from "./Modal";
 import { useToast } from "./Toast";
 
 interface ComposerProps {
@@ -78,11 +79,11 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           media_ids: media.map((m) => m.id),
         },
       });
-      push("Shared with the family.");
+      push("Post shared with your family.");
       onPosted(post);
       onClose();
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not share the story.", "error");
+      push(err instanceof Error ? err.message : "Could not publish your post.", "error");
     } finally {
       setPosting(false);
     }
@@ -91,17 +92,26 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
   if (!user) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-          <h2 style={{ fontSize: 20 }}>Create a post</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+    <Modal onClose={onClose} labelledBy="composer-title" className="modal--composer">
+        <div className="modal__head" style={{ marginBottom: 16 }}>
+          <div>
+            <p className="eyebrow">A new post · permanent</p>
+            <h2 id="composer-title" style={{ fontSize: 22 }}>Share a post with your family</h2>
+            <p className="small muted" style={{ marginTop: 4 }}>
+              Posts stay in your family archive until you remove them. For moments that vanish in
+              24 hours, add a story instead.
+            </p>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             ×
           </button>
         </div>
 
         <div className="composer__top" style={{ borderBottom: "1px solid var(--border)", paddingBottom: 12, marginBottom: 12 }}>
-          <Avatar name={user.full_name} photoUrl={user.node?.photo_thumb_url} />
+          <Avatar
+            name={user.full_name}
+            photoUrl={tree.nodes.find((node) => node.is_you)?.photo_thumb_url ?? user.node?.photo_thumb_url}
+          />
           <div className="composer__box">
             <div style={{ fontWeight: 600 }}>{user.full_name}</div>
             <div className="small muted">
@@ -116,16 +126,18 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={160}
-          style={{ border: "none", background: "transparent", fontSize: 17, paddingLeft: 0 }}
+          aria-label="Post title"
+          data-autofocus
+          style={{ border: "none", background: "transparent", fontSize: 19, paddingLeft: 0, fontFamily: "var(--font-display)" }}
         />
         <textarea
           className="textarea"
-          placeholder="What's happening in your family?"
+          placeholder="Share a memory, milestone, or update you want to keep…"
+          aria-label="Post"
           value={body}
           onChange={(e) => setBody(e.target.value)}
           maxLength={5000}
-          autoFocus
-          style={{ border: "none", background: "transparent", boxShadow: "none", paddingLeft: 0 }}
+          style={{ border: "none", background: "transparent", boxShadow: "none", paddingLeft: 0, minHeight: 120 }}
         />
 
         {media.length > 0 && (
@@ -148,7 +160,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
               onClick={() => fileRef.current?.click()}
               disabled={uploading || media.length >= 4}
             >
-              {uploading ? "Uploading…" : media.length >= 4 ? "Photo limit" : "📷 Add photos"}
+              {uploading ? "Uploading…" : media.length >= 4 ? "Photo limit (4)" : "+ Add photos"}
             </button>
             <input
               ref={fileRef}
@@ -158,7 +170,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
               hidden
               onChange={(e) => handleFiles(e.target.files)}
             />
-            <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <select className="select" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Post category">
               {CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
@@ -169,6 +181,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
               className="select"
               value={branchId}
               onChange={(e) => setBranchId(e.target.value === "" ? "" : Number(e.target.value))}
+              aria-label="Branch"
             >
               <option value="">Whole family</option>
               {tree.branches.map((branch) => (
@@ -182,6 +195,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
                 className="select"
                 value={visibility}
                 onChange={(e) => setVisibility(e.target.value as "private" | "public")}
+                aria-label="Who can see this post"
               >
                 <option value="private">Family only</option>
                 <option value="public">Public archive</option>
@@ -190,10 +204,9 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           </div>
         </div>
 
-        <button className="btn btn--primary btn--block" onClick={handlePost} disabled={!canPost || posting} style={{ marginTop: 16 }}>
-          {posting ? "Posting…" : "Post"}
+        <button type="button" className="btn btn--primary btn--block btn--lg" onClick={handlePost} disabled={!canPost || posting} style={{ marginTop: 16 }}>
+          {posting ? "Publishing…" : visibility === "public" ? "Publish post to the Atlas" : "Publish post to family"}
         </button>
-      </div>
-    </div>
+    </Modal>
   );
 }

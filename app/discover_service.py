@@ -6,11 +6,13 @@ import re
 from dataclasses import dataclass
 from typing import Iterable
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.membership import add_membership, user_tree_ids
 from app.models import (
     FamilyFollow,
+    FamilyMembership,
     FamilyNode,
     FamilyPost,
     FamilyTree,
@@ -29,11 +31,15 @@ from app.models import (
 from app.media_service import media_read, signed_media_url
 from app.presenters import build_public_tree_payload, comment_payload, user_photo_url
 from app.schemas import (
+    AtlasHighlightsResponse,
+    AtlasStats,
+    AtlasStoryCard,
     BranchSummary,
     DirectoryFamilyCard,
     FamilyCreateRequest,
     FamilyDirectoryResponse,
     FamilyProfileResponse,
+    FollowingResponse,
     GenerationSlice,
     PublicStoryRead,
     StoryCommentRead,
@@ -107,10 +113,9 @@ def collect_metrics(db: Session, tree_ids: Iterable[int]) -> dict[int, FamilyMet
         item.branches = _as_int(branches)
 
     claimed_rows = db.execute(
-        select(FamilyNode.tree_id, func.count(User.id))
-        .join(User, User.family_node_id == FamilyNode.id)
-        .where(FamilyNode.tree_id.in_(ids))
-        .group_by(FamilyNode.tree_id)
+        select(FamilyMembership.tree_id, func.count(FamilyMembership.id))
+        .where(FamilyMembership.tree_id.in_(ids))
+        .group_by(FamilyMembership.tree_id)
     ).all()
     for tree_id, claimed in claimed_rows:
         metrics[tree_id].claimed_members = _as_int(claimed)
@@ -144,6 +149,7 @@ def collect_metrics(db: Session, tree_ids: Iterable[int]) -> dict[int, FamilyMet
         .where(
             FamilyPost.tree_id.in_(ids),
             FamilyPost.visibility == PostVisibility.PUBLIC,
+            StoryComment.is_hidden.is_(False),
         )
         .group_by(FamilyPost.tree_id)
     ).all()
@@ -171,10 +177,8 @@ def _following_ids(db: Session, viewer: User | None) -> set[int]:
     )
 
 
-def _viewer_member_tree(viewer: User | None) -> int | None:
-    if viewer is None or viewer.family_node is None:
-        return None
-    return viewer.family_node.tree_id
+def _viewer_member_trees(viewer: User | None) -> set[int]:
+    return user_tree_ids(viewer)
 
 
 def _card(
@@ -183,7 +187,7 @@ def _card(
     *,
     viewer: User | None,
     following: set[int],
-    member_tree_id: int | None,
+    member_tree_ids: set[int],
     legacy_rank: int,
 ) -> DirectoryFamilyCard:
     return DirectoryFamilyCard(
@@ -210,7 +214,7 @@ def _card(
         legacy_score=metrics.legacy_score,
         legacy_rank=legacy_rank,
         is_following=tree.id in following,
-        viewer_is_member=member_tree_id == tree.id,
+        viewer_is_member=tree.id in member_tree_ids,
     )
 
 
@@ -238,25 +242,24 @@ def directory(
 ) -> FamilyDirectoryResponse:
     limit = max(1, min(limit, 60))
     offset = max(0, offset)
-    statement = select(FamilyTree).where(FamilyTree.visibility == FamilyVisibility.PUBLIC)
-    if query:
-        term = f"%{query.strip().lower()}%"
-        statement = statement.where(
-            or_(
-                func.lower(FamilyTree.name).like(term),
-                func.lower(func.coalesce(FamilyTree.hometown, "")).like(term),
-                func.lower(func.coalesce(FamilyTree.motto, "")).like(term),
-            )
-        )
-    trees = list(db.scalars(statement).all())
-    metrics = collect_metrics(db, [tree.id for tree in trees])
-    all_public = list(
+    # Load the (bounded) public atlas once: legacy ranks must be computed across
+    # every public house, so filtering and ranking share one metrics pass.
+    trees = list(
         db.scalars(
             select(FamilyTree).where(FamilyTree.visibility == FamilyVisibility.PUBLIC)
         ).all()
     )
-    all_metrics = collect_metrics(db, [tree.id for tree in all_public])
-    ranks = _legacy_ranks(all_public, all_metrics)
+    metrics = collect_metrics(db, [tree.id for tree in trees])
+    ranks = _legacy_ranks(trees, metrics)
+    term = (query or "").strip().lower()
+    if term:
+        trees = [
+            tree
+            for tree in trees
+            if term in (tree.name or "").lower()
+            or term in (tree.hometown or "").lower()
+            or term in (tree.motto or "").lower()
+        ]
 
     sorters = {
         "legacy": lambda tree: (
@@ -293,14 +296,14 @@ def directory(
     total = len(trees)
     page = trees[offset : offset + limit]
     following = _following_ids(db, viewer)
-    member_tree_id = _viewer_member_tree(viewer)
+    member_tree_ids = _viewer_member_trees(viewer)
     items = [
         _card(
             tree,
             metrics[tree.id],
             viewer=viewer,
             following=following,
-            member_tree_id=member_tree_id,
+            member_tree_ids=member_tree_ids,
             legacy_rank=ranks.get(tree.id, 0),
         )
         for tree in page
@@ -332,21 +335,23 @@ def family_profile(
             .order_by(FamilyNode.generation, FamilyNode.birth_order)
         ).all()
     )
-    metrics = collect_metrics(db, [tree.id])[tree.id]
     all_public = list(
         db.scalars(
             select(FamilyTree).where(FamilyTree.visibility == FamilyVisibility.PUBLIC)
         ).all()
     )
-    ranks = _legacy_ranks(all_public, collect_metrics(db, [item.id for item in all_public]))
+    all_metrics = collect_metrics(db, [item.id for item in all_public])
+    metrics = all_metrics.get(tree.id, FamilyMetrics())
+    ranks = _legacy_ranks(all_public, all_metrics)
     following = _following_ids(db, viewer)
-    member_tree_id = _viewer_member_tree(viewer)
+    member_tree_ids = _viewer_member_trees(viewer)
+    is_member = tree.id in member_tree_ids
     card = _card(
         tree,
         metrics,
         viewer=viewer,
         following=following,
-        member_tree_id=member_tree_id,
+        member_tree_ids=member_tree_ids,
         legacy_rank=ranks.get(tree.id, 0),
     )
 
@@ -408,7 +413,10 @@ def family_profile(
             reaction_counts[post_id] = _as_int(count)
         for post_id, count in db.execute(
             select(StoryComment.post_id, func.count(StoryComment.id))
-            .where(StoryComment.post_id.in_(story_ids))
+            .where(
+                StoryComment.post_id.in_(story_ids),
+                StoryComment.is_hidden.is_(False),
+            )
             .group_by(StoryComment.post_id)
         ).all():
             comment_counts[post_id] = _as_int(count)
@@ -424,7 +432,10 @@ def family_profile(
         comments = list(
             db.scalars(
                 select(StoryComment)
-                .where(StoryComment.post_id.in_(story_ids))
+                .where(
+                    StoryComment.post_id.in_(story_ids),
+                    StoryComment.is_hidden.is_(False),
+                )
                 .options(joinedload(StoryComment.user))
                 .order_by(StoryComment.created_at.desc(), StoryComment.id.desc())
             ).all()
@@ -440,8 +451,9 @@ def family_profile(
             title=story.title,
             body=story.body,
             category=story.category,
+            author_id=story.author_user_id,
             author_name=story.author.full_name,
-            author_photo_url=user_photo_url(story.author),
+            author_photo_url=user_photo_url(story.author, tree.id),
             branch_name=story.branch_node.full_name if story.branch_node else None,
             media=[media_read(asset) for asset in story.media],
             created_at=story.created_at,
@@ -449,7 +461,7 @@ def family_profile(
             comments_count=comment_counts.get(story.id, 0),
             viewer_reacted=story.id in viewer_reacted,
             comments=[
-                comment_payload(comment, viewer)
+                comment_payload(comment, viewer, tree.id)
                 for comment in reversed(comments_by_story.get(story.id, []))
             ],
         )
@@ -458,14 +470,31 @@ def family_profile(
 
     claimed_node_ids = set(
         db.scalars(
-            select(User.family_node_id).where(User.family_node_id.is_not(None))
+            select(FamilyMembership.node_id).where(
+                FamilyMembership.tree_id == tree.id
+            )
         ).all()
     )
     unclaimed = sum(1 for node in nodes if node.id not in claimed_node_ids)
-    # A house with no verified keepers cannot yet receive a vouch, so the join
-    # door stays closed until someone actually belongs to it.
+    viewer_request_pending = False
+    if viewer is not None and not is_member:
+        viewer_request_pending = (
+            db.scalar(
+                select(VouchRequest.id).where(
+                    VouchRequest.tree_id == tree.id,
+                    VouchRequest.claimant_user_id == viewer.id,
+                    VouchRequest.status == VouchStatus.PENDING,
+                )
+            )
+            is not None
+        )
+    # Any active account can request to join an additional public house. A
+    # house with no verified members cannot yet anchor a vouch, so the door
+    # stays closed until someone actually belongs to it.
     viewer_can_join = (
-        (viewer is None or viewer.role == UserRole.EXPLORER)
+        (viewer is None or viewer.status == UserStatus.ACTIVE)
+        and not is_member
+        and not viewer_request_pending
         and metrics.claimed_members > 0
     )
 
@@ -477,7 +506,8 @@ def family_profile(
         stories=public_stories,
         viewer_following=tree.id in following,
         viewer_can_join=viewer_can_join,
-        viewer_is_member=member_tree_id == tree.id,
+        viewer_is_member=is_member,
+        viewer_request_pending=viewer_request_pending,
         unclaimed_lives=unclaimed,
     )
 
@@ -490,6 +520,150 @@ def public_tree(db: Session, slug: str):
         db.scalars(select(FamilyNode).where(FamilyNode.tree_id == tree.id)).all()
     )
     return build_public_tree_payload(tree, nodes)
+
+
+def following_feed(db: Session, viewer: User) -> FollowingResponse:
+    """Public houses the viewer follows, most recently followed first."""
+
+    trees = list(
+        db.scalars(
+            select(FamilyTree).where(FamilyTree.visibility == FamilyVisibility.PUBLIC)
+        ).all()
+    )
+    metrics = collect_metrics(db, [tree.id for tree in trees])
+    ranks = _legacy_ranks(trees, metrics)
+    tree_by_id = {tree.id: tree for tree in trees}
+    follows = list(
+        db.scalars(
+            select(FamilyFollow)
+            .where(FamilyFollow.user_id == viewer.id)
+            .order_by(FamilyFollow.created_at.desc(), FamilyFollow.id.desc())
+        ).all()
+    )
+    following_ids = {follow.tree_id for follow in follows}
+    member_tree_ids = _viewer_member_trees(viewer)
+    items: list[DirectoryFamilyCard] = []
+    for follow in follows:
+        tree = tree_by_id.get(follow.tree_id)
+        if tree is None:
+            continue
+        items.append(
+            _card(
+                tree,
+                metrics.get(tree.id, FamilyMetrics()),
+                viewer=viewer,
+                following=following_ids,
+                member_tree_ids=member_tree_ids,
+                legacy_rank=ranks.get(tree.id, 0),
+            )
+        )
+    return FollowingResponse(items=items)
+
+
+def atlas_highlights(
+    db: Session,
+    viewer: User | None,
+    *,
+    featured_limit: int = 3,
+    story_limit: int = 4,
+) -> AtlasHighlightsResponse:
+    """Landing-page payload: platform totals, featured houses and fresh stories."""
+
+    trees = list(
+        db.scalars(
+            select(FamilyTree).where(FamilyTree.visibility == FamilyVisibility.PUBLIC)
+        ).all()
+    )
+    metrics = collect_metrics(db, [tree.id for tree in trees])
+    ranks = _legacy_ranks(trees, metrics)
+    following = _following_ids(db, viewer)
+    member_tree_ids = _viewer_member_trees(viewer)
+
+    stats = AtlasStats(
+        houses=len(trees),
+        lives=sum(item.lives for item in metrics.values()),
+        generations=max((item.generations for item in metrics.values()), default=0),
+        stories=sum(item.stories for item in metrics.values()),
+        members=sum(item.claimed_members for item in metrics.values()),
+        followers=sum(item.followers for item in metrics.values()),
+    )
+
+    ordered_trees = sorted(
+        trees,
+        key=lambda tree: (
+            not tree.is_featured,
+            ranks.get(tree.id, 10_000),
+            tree.name.casefold(),
+        ),
+    )
+    featured = [
+        _card(
+            tree,
+            metrics.get(tree.id, FamilyMetrics()),
+            viewer=viewer,
+            following=following,
+            member_tree_ids=member_tree_ids,
+            legacy_rank=ranks.get(tree.id, 0),
+        )
+        for tree in ordered_trees[: max(0, featured_limit)]
+    ]
+
+    posts = list(
+        db.scalars(
+            select(FamilyPost)
+            .join(FamilyTree, FamilyTree.id == FamilyPost.tree_id)
+            .where(
+                FamilyTree.visibility == FamilyVisibility.PUBLIC,
+                FamilyPost.visibility == PostVisibility.PUBLIC,
+            )
+            .options(
+                joinedload(FamilyPost.tree),
+                joinedload(FamilyPost.author),
+                selectinload(FamilyPost.media),
+            )
+            .order_by(FamilyPost.created_at.desc(), FamilyPost.id.desc())
+            .limit(max(0, story_limit))
+        ).all()
+    )
+    story_ids = [post.id for post in posts]
+    reaction_counts: dict[int, int] = {}
+    comment_counts: dict[int, int] = {}
+    if story_ids:
+        for post_id, count in db.execute(
+            select(StoryReaction.post_id, func.count(StoryReaction.id))
+            .where(StoryReaction.post_id.in_(story_ids))
+            .group_by(StoryReaction.post_id)
+        ).all():
+            reaction_counts[post_id] = _as_int(count)
+        for post_id, count in db.execute(
+            select(StoryComment.post_id, func.count(StoryComment.id))
+            .where(
+                StoryComment.post_id.in_(story_ids),
+                StoryComment.is_hidden.is_(False),
+            )
+            .group_by(StoryComment.post_id)
+        ).all():
+            comment_counts[post_id] = _as_int(count)
+
+    stories = [
+        AtlasStoryCard(
+            id=post.id,
+            title=post.title,
+            body=post.body,
+            category=post.category,
+            author_name=post.author.full_name if post.author else "KinFolk",
+            tree_id=post.tree_id,
+            tree_name=post.tree.name if post.tree else "Family",
+            tree_slug=post.tree.slug if post.tree else "",
+            cover_theme=post.tree.cover_theme if post.tree else "ochre",
+            image_url=media_read(post.media[0]).thumbnail_url if post.media else None,
+            created_at=post.created_at,
+            reactions=reaction_counts.get(post.id, 0),
+            comments_count=comment_counts.get(post.id, 0),
+        )
+        for post in posts
+    ]
+    return AtlasHighlightsResponse(stats=stats, featured=featured, stories=stories)
 
 
 def toggle_follow(db: Session, tree: FamilyTree, user: User) -> tuple[bool, int]:
@@ -558,14 +732,14 @@ def add_comment(
 ) -> StoryCommentRead:
     if parent_id is not None:
         parent = db.get(StoryComment, parent_id)
-        if parent is None or parent.post_id != post.id:
+        if parent is None or parent.post_id != post.id or parent.is_hidden:
             raise ValueError("The comment you are replying to was not found.")
     comment = StoryComment(
         post_id=post.id, user_id=user.id, user=user, body=body.strip(), parent_id=parent_id
     )
     db.add(comment)
     db.flush()
-    return comment_payload(comment, user)
+    return comment_payload(comment, user, post.tree_id)
 
 
 def list_comments(
@@ -574,13 +748,16 @@ def list_comments(
     comments = list(
         db.scalars(
             select(StoryComment)
-            .where(StoryComment.post_id == post.id)
+            .where(
+                StoryComment.post_id == post.id,
+                StoryComment.is_hidden.is_(False),
+            )
             .options(joinedload(StoryComment.user), selectinload(StoryComment.reactions))
             .order_by(StoryComment.created_at.asc(), StoryComment.id.asc())
             .limit(max(1, min(limit, 200)))
         ).all()
     )
-    return [comment_payload(comment, viewer) for comment in comments]
+    return [comment_payload(comment, viewer, post.tree_id) for comment in comments]
 
 
 def toggle_comment_reaction(
@@ -631,8 +808,9 @@ def _ancestor_name(above: int) -> str:
 def create_house(
     db: Session, user: User, payload: FamilyCreateRequest
 ) -> FamilyTree:
-    if user.role != UserRole.EXPLORER or user.family_node_id is not None:
-        raise ValueError("Only explorer accounts can found a new family house.")
+    if user.status != UserStatus.ACTIVE:
+        raise ValueError("Your account must be active to found a new family house.")
+    had_memberships = bool(user.memberships)
     duplicate = db.scalar(
         select(FamilyTree.id).where(func.lower(FamilyTree.name) == payload.name.lower())
     )
@@ -707,20 +885,20 @@ def create_house(
         root.spouse_name = partner.full_name
         partner.spouse_name = root.full_name
 
-    user.role = UserRole.TREE_ADMIN
-    user.status = UserStatus.ACTIVE
-    user.is_verified = True
-    user.family_node_id = root.id
+    add_membership(db, user, root, UserRole.TREE_ADMIN, tree=tree)
 
-    pending = db.scalar(
-        select(VouchRequest).where(
-            VouchRequest.claimant_user_id == user.id,
-            VouchRequest.status == VouchStatus.PENDING,
+    if not had_memberships:
+        # An explorer founding their first house leaves any pending lobby
+        # request behind; existing members keep requests for other houses.
+        pending = db.scalar(
+            select(VouchRequest).where(
+                VouchRequest.claimant_user_id == user.id,
+                VouchRequest.status == VouchStatus.PENDING,
+            )
         )
-    )
-    if pending is not None:
-        pending.status = VouchStatus.REJECTED
-        pending.decided_at = utcnow()
+        if pending is not None:
+            pending.status = VouchStatus.REJECTED
+            pending.decided_at = utcnow()
 
     welcome = FamilyPost(
         tree_id=tree.id,

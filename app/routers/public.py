@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.auth import hash_invite_token
 from app.database import get_db
-from app.models import FamilyNode, FamilyTree, InviteToken, User
+from app.models import FamilyMembership, FamilyNode, FamilyTree, InviteToken
 from app.presenters import build_public_tree_payload, public_invite_payload
 from app.schemas import PublicInvite, PublicTreePayload
 from app.timeutils import as_utc, utcnow
@@ -73,7 +73,11 @@ def preview_invite(token: str, db: DbSession) -> PublicInvite:
         )
     if invite.family_node is None:
         raise HTTPException(status_code=410, detail="This family place no longer exists.")
-    if db.scalar(select(User.id).where(User.family_node_id == invite.family_node_id)) is not None:
+    if db.scalar(
+        select(FamilyMembership.id).where(
+            FamilyMembership.node_id == invite.family_node_id
+        )
+    ) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This family place has already been claimed.",

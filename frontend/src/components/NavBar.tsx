@@ -1,71 +1,248 @@
-import { Link, NavLink } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { Avatar } from "./Avatar";
-import { AtlasIcon, HomeIcon, LineageIcon, UserIcon } from "./icons";
+import { BrandLink } from "./Brand";
+import {
+  AtlasIcon,
+  ChevronDownIcon,
+  HomeIcon,
+  LineageIcon,
+  LogoutIcon,
+  SettingsIcon,
+  ShieldIcon,
+  UserIcon,
+} from "./icons";
 
 export function NavBar() {
-  const { user } = useAuth();
-  const isMember = user?.family_node_id != null;
+  const { user, activeHouse, switchHouse, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const memberships = user?.memberships ?? [];
+  const isMember = memberships.length > 0;
+  const isPending = user?.status === "pending_vouch";
+  const isActive = user?.status === "active";
+  const selectedHouse =
+    memberships.find((item) => item.tree_slug === activeHouse) ?? memberships[0] ?? null;
+
+  function handleHouseChange(slug: string) {
+    switchHouse(slug);
+    if (location.pathname !== "/tree") navigate("/tree");
+  }
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  // Mobile bottom navigation needs breathing room at the end of the page.
+  useEffect(() => {
+    document.body.classList.toggle("has-bottombar", Boolean(user));
+    return () => document.body.classList.remove("has-bottombar");
+  }, [user]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  function handleLogout() {
+    setMenuOpen(false);
+    logout();
+    navigate("/", { replace: true });
+  }
+
+  const navClass = ({ isActive: active }: { isActive: boolean }) => `nav-link ${active ? "active" : ""}`;
 
   return (
     <>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <header className="topbar">
         <div className="topbar__inner">
-          <Link to="/" className="brand">
-            <span className="brand__mark">K</span>
-            <span className="brand__name">
-              Kin<span>folk</span>
-            </span>
-          </Link>
+          <BrandLink to="/" />
 
-          <nav className="topnav">
-            <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-              Home
-            </NavLink>
-            {isMember && (
-              <NavLink to="/tree" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-                Lineage
-              </NavLink>
+          <nav className="topnav" aria-label="Primary">
+            {!user && (
+              <>
+                <NavLink to="/atlas" className={navClass}>
+                  Explore Atlas
+                </NavLink>
+                <Link to="/#how-it-works" className="nav-link">
+                  How it works
+                </Link>
+                <Link to="/#stories" className="nav-link">
+                  Recent posts
+                </Link>
+              </>
             )}
-            <NavLink to="/atlas" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-              Atlas
-            </NavLink>
+            {user && isPending && (
+              <>
+                <NavLink to="/lobby" className={navClass}>
+                  Waiting room
+                </NavLink>
+                <NavLink to="/atlas" className={navClass}>
+                  Atlas
+                </NavLink>
+              </>
+            )}
+            {user && isActive && (
+              <>
+                <NavLink to="/" end className={navClass}>
+                  Home
+                </NavLink>
+                {isMember && (
+                  <NavLink to="/tree" className={navClass}>
+                    Lineage
+                  </NavLink>
+                )}
+                {isMember && (
+                  <NavLink to="/lobby" className={navClass}>
+                    Lobby
+                  </NavLink>
+                )}
+                <NavLink to="/atlas" className={navClass}>
+                  Atlas
+                </NavLink>
+              </>
+            )}
           </nav>
 
           <div className="topbar__spacer" />
 
+          {user && isActive && isMember && selectedHouse && (
+            <label className="house-switch" title="Active family house">
+              <LineageIcon size={16} />
+              <span className="sr-only">Active family house</span>
+              <select
+                className="house-switch__select"
+                aria-label="Active family house"
+                value={selectedHouse.tree_slug}
+                onChange={(event) => handleHouseChange(event.target.value)}
+              >
+                {memberships.map((membership) => (
+                  <option key={membership.tree_id} value={membership.tree_slug}>
+                    {membership.tree_name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownIcon size={13} className="house-switch__chevron" />
+            </label>
+          )}
+
           {user ? (
-            <div className="topbar__user">
-              <Link to="/profile" className="brand" style={{ gap: 8 }}>
-                <Avatar name={user.full_name} photoUrl={user.node?.photo_thumb_url} size="sm" />
-                <span className="topbar__name">{user.full_name}</span>
-              </Link>
+            <div className="account" ref={menuRef}>
+              <button
+                type="button"
+                className="account__trigger"
+                onClick={() => setMenuOpen((open) => !open)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                ref={triggerRef}
+              >
+                <Avatar
+                  name={user.full_name}
+                  photoUrl={selectedHouse?.node?.photo_thumb_url}
+                  size="sm"
+                />
+                <span className="topbar__name">{user.full_name.split(" ")[0]}</span>
+                <ChevronDownIcon size={15} className="account__chevron" />
+              </button>
+              {menuOpen && (
+                <div className="account__menu" role="menu" aria-label="Account">
+                  <div className="account__identity">
+                    <b>{user.full_name}</b>
+                    <span className="small muted">{user.email}</span>
+                    {selectedHouse && (
+                      <span className="small muted">
+                        {selectedHouse.tree_name}
+                        {memberships.length > 1 ? ` · ${memberships.length} houses` : ""}
+                      </span>
+                    )}
+                    {isPending && <span className="badge badge--pending">Waiting for a vouch</span>}
+                    {user.is_platform_admin && <span className="badge badge--moderator">Platform moderator</span>}
+                  </div>
+                  <Link to="/profile" role="menuitem" className="account__item">
+                    <UserIcon size={17} /> Profile
+                  </Link>
+                  <Link to="/settings" role="menuitem" className="account__item">
+                    <SettingsIcon size={17} /> Settings
+                  </Link>
+                  {isMember && (
+                    <Link to="/lobby" role="menuitem" className="account__item">
+                      <ShieldIcon size={17} /> Vouch queue
+                    </Link>
+                  )}
+                  {user.is_platform_admin && (
+                    <Link to="/settings?tab=moderation" role="menuitem" className="account__item">
+                      <ShieldIcon size={17} /> Moderation
+                    </Link>
+                  )}
+                  <div className="account__divider" />
+                  <button type="button" role="menuitem" className="account__item account__item--danger" onClick={handleLogout}>
+                    <LogoutIcon size={17} /> Log out
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <Link to="/auth" className="btn btn--ghost btn--sm">
-              Sign in
-            </Link>
+            <div className="topbar__guest">
+              <Link to="/auth" className="btn btn--ghost btn--sm">
+                Sign in
+              </Link>
+              <Link to="/auth?mode=signup" className="btn btn--primary btn--sm">
+                Join free
+              </Link>
+            </div>
           )}
         </div>
       </header>
 
       {user && (
-        <nav className="bottombar" aria-label="Primary">
-          <NavLink to="/" end className={({ isActive }) => (isActive ? "active" : "")}>
-            <HomeIcon />
-            <span>Home</span>
-          </NavLink>
-          {isMember && (
-            <NavLink to="/tree" className={({ isActive }) => (isActive ? "active" : "")}>
+        <nav className="bottombar" aria-label="Primary mobile">
+          {isActive && (
+            <NavLink to="/" end>
+              <HomeIcon />
+              <span>Home</span>
+            </NavLink>
+          )}
+          {isActive && isMember && (
+            <NavLink to="/tree">
               <LineageIcon />
               <span>Lineage</span>
             </NavLink>
           )}
-          <NavLink to="/atlas" className={({ isActive }) => (isActive ? "active" : "")}>
+          {(isPending || (isActive && isMember)) && (
+            <NavLink to="/lobby">
+              <ShieldIcon />
+              <span>{isPending ? "Waiting" : "Lobby"}</span>
+            </NavLink>
+          )}
+          <NavLink to="/atlas">
             <AtlasIcon />
             <span>Atlas</span>
           </NavLink>
-          <NavLink to="/profile" className={({ isActive }) => (isActive ? "active" : "")}>
+          <NavLink to="/profile">
             <UserIcon />
             <span>Profile</span>
           </NavLink>

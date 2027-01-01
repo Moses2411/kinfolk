@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { UserProfile } from "../lib/types";
+import { Modal } from "./Modal";
 import { useToast } from "./Toast";
 
 const THEMES = ["ochre", "olive", "terracotta", "midnight", "rose", "tide", "plum"];
@@ -19,7 +20,8 @@ interface FoundHouseModalProps {
 }
 
 export function FoundHouseModal({ onClose, onCreated }: FoundHouseModalProps) {
-  const { user, setUser } = useAuth();
+  const { user, setUser, switchHouse } = useAuth();
+  const isAdditional = (user?.memberships ?? []).length > 0;
   const { push } = useToast();
   const [form, setForm] = useState({
     name: "",
@@ -62,7 +64,8 @@ export function FoundHouseModal({ onClose, onCreated }: FoundHouseModalProps) {
       });
       const me = await api<UserProfile>("/auth/me");
       setUser(me);
-      push(`${form.name} is now part of the Heritage Atlas.`);
+      switchHouse(res.slug);
+      push(`Welcome, keeper — ${form.name} is now your family house.`);
       onCreated(res.slug);
     } catch (err) {
       push(err instanceof Error ? err.message : "Could not found the house.", "error");
@@ -72,16 +75,21 @@ export function FoundHouseModal({ onClose, onCreated }: FoundHouseModalProps) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2 style={{ marginBottom: 4 }}>Found a family house</h2>
-        <p className="muted small" style={{ marginBottom: 18 }}>
-          You'll become this house's keeper and can grow its tree — then invite your family in.
-        </p>
-        <form onSubmit={submit}>
+    <Modal onClose={onClose} labelledBy="found-house-title">
+      <div className="modal__head">
+        <div>
+          <p className="eyebrow">{isAdditional ? "Another branch" : "A new house"}</p>
+          <h2 id="found-house-title">{isAdditional ? "Found another family house" : "Found a family house"}</h2>
+        </div>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+      </div>
+      <p className="muted small" style={{ marginBottom: 18 }}>
+        You'll become this house's keeper and can grow its tree — then invite your family in.
+      </p>
+      <form onSubmit={submit}>
           <div className="field">
-            <label>Family name</label>
-            <input className="input" value={form.name} onChange={(e) => update("name", e.target.value)} required minLength={3} placeholder="e.g. The Adeyemi Family" />
+            <label htmlFor="found-name">Family name</label>
+            <input id="found-name" className="input" value={form.name} onChange={(e) => update("name", e.target.value)} required minLength={3} placeholder="e.g. The Adeyemi Family" data-autofocus />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div className="field">
@@ -155,10 +163,9 @@ export function FoundHouseModal({ onClose, onCreated }: FoundHouseModalProps) {
             </div>
           </div>
           <button className="btn btn--primary btn--block" type="submit" disabled={busy}>
-            {busy ? "Founding…" : "Found the house"}
+            {busy ? "Founding…" : isAdditional ? "Found another house" : "Found the house"}
           </button>
         </form>
-      </div>
-    </div>
+    </Modal>
   );
 }

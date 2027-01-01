@@ -12,13 +12,15 @@ from app import discover_service
 from app.audit import record_audit
 from app.auth import ActiveUser, OptionalUser
 from app.database import get_db
-from app.models import PostReport, StoryComment
+from app.models import CommentReport, PostReport, StoryComment
 from app.schemas import (
+    AtlasHighlightsResponse,
     FamilyCreateRequest,
     FamilyCreateResponse,
     FamilyDirectoryResponse,
     FamilyProfileResponse,
     FollowActionResponse,
+    FollowingResponse,
     MessageResponse,
     PublicTreePayload,
     ReactionActionResponse,
@@ -29,6 +31,20 @@ from app.schemas import (
 
 router = APIRouter(prefix="/api/discover", tags=["discover"])
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+@router.get("/highlights", response_model=AtlasHighlightsResponse)
+def atlas_highlights(db: DbSession, viewer: OptionalUser) -> AtlasHighlightsResponse:
+    """Public landing-page highlights: platform totals, featured houses, fresh stories."""
+
+    return discover_service.atlas_highlights(db, viewer)
+
+
+@router.get("/following", response_model=FollowingResponse)
+def my_following(db: DbSession, user: ActiveUser) -> FollowingResponse:
+    """Public houses followed by the signed-in account."""
+
+    return discover_service.following_feed(db, user)
 
 
 @router.get("/families", response_model=FamilyDirectoryResponse)
@@ -162,11 +178,117 @@ def react_to_comment(
     comment = db.scalar(
         select(StoryComment).where(StoryComment.id == comment_id).options(joinedload(StoryComment.post))
     )
-    if comment is None:
+    # Comments live on posts: only visible comments of public stories can be reacted to.
+    if (
+        comment is None
+        or comment.is_hidden
+        or discover_service.find_public_post(db, comment.post_id) is None
+    ):
         raise HTTPException(status_code=404, detail="This comment was not found.")
     reacted, reactions = discover_service.toggle_comment_reaction(db, comment, user)
     db.commit()
     return ReactionActionResponse(reacted=reacted, reactions=reactions)
+
+
+@router.post(
+    "/posts/{post_id}/report",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def report_public_story(
+    post_id: int,
+    payload: ReportCreate,
+    request: Request,
+    db: DbSession,
+    user: ActiveUser,
+) -> MessageResponse:
+    """Report a public Atlas story for moderator review."""
+
+    post = discover_service.find_public_post(db, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="This public story was not found.")
+    if post.author_user_id == user.id:
+        raise HTTPException(status_code=400, detail="You cannot report your own story.")
+    existing = db.scalar(
+        select(PostReport.id).where(
+            PostReport.post_id == post.id, PostReport.user_id == user.id
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409, detail="You have already reported this story."
+        )
+    reason = payload.reason.strip()
+    db.add(PostReport(post_id=post.id, user_id=user.id, reason=reason, status="open"))
+    record_audit(
+        db,
+        "report.created",
+        actor=user,
+        tree_id=post.tree_id,
+        target_type="family_post",
+        target_id=post.id,
+        detail={"kind": "post", "reason": reason[:200]},
+        request=request,
+    )
+    db.commit()
+    return MessageResponse(
+        message="Thank you. Our moderators will review this story."
+    )
+
+
+@router.post(
+    "/comments/{comment_id}/report",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def report_public_comment(
+    comment_id: int,
+    payload: ReportCreate,
+    request: Request,
+    db: DbSession,
+    user: ActiveUser,
+) -> MessageResponse:
+    """Report a comment on a public Atlas story for moderator review."""
+
+    comment = db.scalar(
+        select(StoryComment)
+        .where(StoryComment.id == comment_id)
+        .options(joinedload(StoryComment.post))
+    )
+    if comment is None or comment.is_hidden:
+        raise HTTPException(status_code=404, detail="This comment was not found.")
+    post = discover_service.find_public_post(db, comment.post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="This comment was not found.")
+    if comment.user_id == user.id:
+        raise HTTPException(status_code=400, detail="You cannot report your own comment.")
+    existing = db.scalar(
+        select(CommentReport.id).where(
+            CommentReport.comment_id == comment.id, CommentReport.user_id == user.id
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=409, detail="You have already reported this comment."
+        )
+    reason = payload.reason.strip()
+    db.add(
+        CommentReport(comment_id=comment.id, user_id=user.id, reason=reason, status="open")
+    )
+    record_audit(
+        db,
+        "report.created",
+        actor=user,
+        tree_id=post.tree_id,
+        target_type="story_comment",
+        target_id=comment.id,
+        detail={"kind": "comment", "reason": reason[:200]},
+        request=request,
+    )
+    db.commit()
+    return MessageResponse(
+        message="Thank you. Our moderators will review this comment."
+    )
 
 
 @router.post(
@@ -178,11 +300,6 @@ def create_family_house(
     db: DbSession,
     user: ActiveUser,
 ) -> FamilyCreateResponse:
-    if user.role.value != "explorer":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only explorer accounts can found a new family house.",
-        )
     try:
         tree = discover_service.create_house(db, user, payload)
     except ValueError as exc:

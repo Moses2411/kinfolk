@@ -10,12 +10,13 @@ from datetime import timedelta
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
+from app.membership import HOUSE_HEADER, HouseContext, resolve_house_context
 from app.models import User, UserRole, UserStatus
 from app.timeutils import utcnow
 
@@ -86,6 +87,10 @@ def hash_invite_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+# Password reset tokens use the same digest-at-rest strategy as invites.
+hash_reset_token = hash_invite_token
+
+
 # ---------------------------------------------------------------------------
 # JWT
 # ---------------------------------------------------------------------------
@@ -93,6 +98,7 @@ def create_access_token(user: User) -> str:
     issued_at = utcnow()
     payload = {
         "sub": str(user.id),
+        "ver": int(getattr(user, "token_version", 0) or 0),
         "role": user.role.value,
         "iat": issued_at,
         "exp": issued_at + timedelta(minutes=settings.access_token_expire_minutes),
@@ -100,6 +106,29 @@ def create_access_token(user: User) -> str:
         "iss": settings.app_name,
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def _decode_token(token: str) -> dict | None:
+    try:
+        return jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            issuer=settings.app_name,
+            options={"require": ["exp", "sub", "iss"]},
+        )
+    except jwt.PyJWTError:
+        return None
+
+
+def _token_matches_user(payload: dict, user: User) -> bool:
+    """Reject tokens issued before the latest credential change."""
+
+    try:
+        version = int(payload.get("ver", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    return version == int(getattr(user, "token_version", 0) or 0)
 
 
 def _credentials_error(detail: str = "Your session is invalid or has expired.") -> HTTPException:
@@ -116,21 +145,19 @@ def get_current_user(
 ) -> User:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _credentials_error("Authentication required.")
+    payload = _decode_token(credentials.credentials)
+    if payload is None:
+        raise _credentials_error()
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.jwt_secret_key,
-            algorithms=[settings.jwt_algorithm],
-            issuer=settings.app_name,
-            options={"require": ["exp", "sub", "iss"]},
-        )
         user_id = int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         raise _credentials_error() from None
 
     user = db.get(User, user_id)
     if user is None:
         raise _credentials_error("This account no longer exists.")
+    if not _token_matches_user(payload, user):
+        raise _credentials_error("Your session is no longer valid. Please sign in again.")
     if user.status in {UserStatus.REJECTED, UserStatus.DISABLED}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -151,19 +178,17 @@ def get_optional_user(
 
     if credentials is None or credentials.scheme.lower() != "bearer":
         return None
+    payload = _decode_token(credentials.credentials)
+    if payload is None:
+        return None
     try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.jwt_secret_key,
-            algorithms=[settings.jwt_algorithm],
-            issuer=settings.app_name,
-            options={"require": ["exp", "sub", "iss"]},
-        )
         user_id = int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return None
     user = db.get(User, user_id)
-    if user is None or user.status in {UserStatus.REJECTED, UserStatus.DISABLED}:
+    if user is None or not _token_matches_user(payload, user):
+        return None
+    if user.status in {UserStatus.REJECTED, UserStatus.DISABLED}:
         return None
     return user
 
@@ -185,8 +210,7 @@ def require_verified_member(
     if (
         user.status != UserStatus.ACTIVE
         or not user.is_verified
-        or user.role not in {UserRole.MEMBER, UserRole.TREE_ADMIN}
-        or user.family_node_id is None
+        or not user.memberships
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -195,8 +219,31 @@ def require_verified_member(
     return user
 
 
+def require_house_context(
+    request: Request,
+    user: Annotated[User, Depends(require_verified_member)],
+    db: Annotated[Session, Depends(get_db)],
+) -> HouseContext:
+    """Resolve the member's active house from ``X-House`` (or primary)."""
+
+    return resolve_house_context(db, user, request.headers.get(HOUSE_HEADER))
+
+
+def require_house_admin(
+    context: Annotated[HouseContext, Depends(require_house_context)],
+) -> HouseContext:
+    if not context.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a keeper of this family house can perform this action.",
+        )
+    return context
+
+
 def require_admin(user: Annotated[User, Depends(require_verified_member)]) -> User:
-    if user.role != UserRole.TREE_ADMIN:
+    """Legacy alias for endpoints without a house context."""
+
+    if not any(item.role == UserRole.TREE_ADMIN for item in user.memberships):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only a tree admin can perform this action.",
@@ -212,8 +259,22 @@ def require_pending_or_member(
     return user
 
 
+def require_platform_admin(
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    if not getattr(user, "is_platform_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform administrator access is required.",
+        )
+    return user
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
 OptionalUser = Annotated[User | None, Depends(get_optional_user)]
 ActiveUser = Annotated[User, Depends(require_active_account)]
 VerifiedUser = Annotated[User, Depends(require_verified_member)]
 AdminUser = Annotated[User, Depends(require_admin)]
+HouseMember = Annotated[HouseContext, Depends(require_house_context)]
+HouseAdmin = Annotated[HouseContext, Depends(require_house_admin)]
+PlatformAdmin = Annotated[User, Depends(require_platform_admin)]

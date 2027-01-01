@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import { lifespan, timeAgo } from "../lib/format";
 import type { NodeDetail } from "../lib/types";
-import { PersonIcon } from "./icons";
+import { PencilIcon, PersonIcon, PlusIcon } from "./icons";
 import { useToast } from "./Toast";
 
 function isElderly(node: { death_year?: number | null; birth_year?: number | null; generation: number }): boolean {
@@ -17,7 +18,16 @@ interface NodeDrawerProps {
   onChanged?: () => void;
 }
 
+const EMPTY_RELATIVE = {
+  full_name: "",
+  gender: "other",
+  birth_order: "",
+  is_twin: false,
+  notes: "",
+};
+
 export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
+  const { user, activeHouse, refreshUser } = useAuth();
   const { push } = useToast();
   const [detail, setDetail] = useState<NodeDetail | null>(null);
   const [error, setError] = useState("");
@@ -26,11 +36,43 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
   const [inviteLink, setInviteLink] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState("");
+  const [editForm, setEditForm] = useState({
+    full_name: "",
+    gender: "other",
+    birth_order: "",
+    spouse_name: "",
+    birth_year: "",
+    death_year: "",
+    life_story: "",
+    notes: "",
+    is_twin: false,
+  });
+
+  const [addingRelative, setAddingRelative] = useState(false);
+  const [savingRelative, setSavingRelative] = useState(false);
+  const [relativeError, setRelativeError] = useState("");
+  const [relativeForm, setRelativeForm] = useState({ ...EMPTY_RELATIVE });
+
+  const membership = detail
+    ? (user?.memberships ?? []).find((item) => item.tree_id === detail.node.tree_id) ??
+      (user?.memberships ?? []).find((item) => item.tree_slug === activeHouse) ??
+      null
+    : null;
+  const isKeeper = membership?.role === "tree_admin";
+
   useEffect(() => {
     setDetail(null);
     setError("");
     setInviteLink("");
     setInviting(false);
+    setEditing(false);
+    setEditError("");
+    setAddingRelative(false);
+    setRelativeError("");
+    setRelativeForm({ ...EMPTY_RELATIVE });
     api<NodeDetail>(`/tree/nodes/${nodeId}`)
       .then(setDetail)
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load this member."));
@@ -60,6 +102,113 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
     }
   }
 
+  function beginEdit() {
+    if (!detail) return;
+    setAddingRelative(false);
+    setRelativeError("");
+    setEditError("");
+    setEditForm({
+      full_name: detail.node.full_name,
+      gender: detail.node.gender ?? "other",
+      birth_order: String(detail.node.birth_order ?? ""),
+      spouse_name: detail.node.spouse_name ?? "",
+      birth_year: detail.node.birth_year ? String(detail.node.birth_year) : "",
+      death_year: detail.node.death_year ? String(detail.node.death_year) : "",
+      life_story: detail.node.life_story ?? "",
+      notes: detail.node.notes ?? "",
+      is_twin: Boolean(detail.node.is_twin),
+    });
+    setEditing(true);
+  }
+
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!detail) return;
+    if (!editForm.full_name.trim()) {
+      setEditError("The place needs a name.");
+      return;
+    }
+    if (isKeeper && editForm.birth_order.trim()) {
+      const order = Number(editForm.birth_order);
+      if (!Number.isInteger(order) || order < 1) {
+        setEditError("Birth order must be a whole number of 1 or more.");
+        return;
+      }
+    }
+    setSavingEdit(true);
+    setEditError("");
+    try {
+      const payload: Record<string, unknown> = {
+        full_name: editForm.full_name.trim(),
+        spouse_name: editForm.spouse_name.trim() || null,
+        birth_year: editForm.birth_year ? Number(editForm.birth_year) : null,
+        death_year: editForm.death_year ? Number(editForm.death_year) : null,
+        life_story: editForm.life_story.trim() || null,
+        notes: editForm.notes.trim() || null,
+      };
+      if (isKeeper) {
+        payload.gender = editForm.gender;
+        payload.is_twin = editForm.is_twin;
+        if (editForm.birth_order.trim()) payload.birth_order = Number(editForm.birth_order);
+      }
+      const updated = await api<NodeDetail>(`/tree/nodes/${nodeId}`, {
+        method: "PATCH",
+        body: payload,
+      });
+      setDetail(updated);
+      setEditing(false);
+      await refreshUser();
+      onChanged?.();
+      push("Place updated.");
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "Could not update this place.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function beginAddRelative() {
+    setEditing(false);
+    setEditError("");
+    setRelativeError("");
+    setRelativeForm({ ...EMPTY_RELATIVE });
+    setAddingRelative(true);
+  }
+
+  async function addRelative(event: FormEvent) {
+    event.preventDefault();
+    if (!detail) return;
+    if (!relativeForm.full_name.trim()) {
+      setRelativeError("Enter the relative's name.");
+      return;
+    }
+    setSavingRelative(true);
+    setRelativeError("");
+    try {
+      const parentName = detail.node.full_name;
+      const created = await api<NodeDetail>(`/tree/nodes/${nodeId}/children`, {
+        method: "POST",
+        body: {
+          full_name: relativeForm.full_name.trim(),
+          gender: relativeForm.gender,
+          birth_order: relativeForm.birth_order ? Number(relativeForm.birth_order) : undefined,
+          is_twin: relativeForm.is_twin,
+          notes: relativeForm.notes.trim() || undefined,
+        },
+      });
+      setAddingRelative(false);
+      setRelativeForm({ ...EMPTY_RELATIVE });
+      onChanged?.();
+      const refreshed = await api<NodeDetail>(`/tree/nodes/${nodeId}`).catch(() => null);
+      if (refreshed) setDetail(refreshed);
+      push(`${created.node.full_name} was added beneath ${parentName}.`);
+    } catch (err) {
+      setRelativeError(err instanceof Error ? err.message : "Could not add this relative.");
+    } finally {
+      setSavingRelative(false);
+    }
+  }
+
   return (
     <div className="overlay" onClick={onClose}>
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
@@ -80,10 +229,13 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
                   <PersonIcon size={38} gender={detail.node.gender} elderly={isElderly(detail.node)} fill="var(--text-2)" />
                 )}
               </span>
-              <h2>
-                {detail.node.full_name}
-                {detail.node.is_twin ? " ✦" : ""}
-              </h2>
+              <div className="drawer__title-row">
+                <h2>
+                  {detail.node.full_name}
+                  {detail.node.is_twin ? " ✦" : ""}
+                </h2>
+                {!detail.node.claimed && <span className="badge badge--unclaimed">Unclaimed</span>}
+              </div>
               <div className="drawer__relation">
                 {detail.node.relationship === "you"
                   ? "This is you"
@@ -104,7 +256,259 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
                 {lifespan(detail.node) ? ` · ${lifespan(detail.node)}` : ""}
                 {detail.branch ? ` · ${detail.branch.full_name} branch` : ""}
               </div>
+              {!detail.node.claimed && (
+                <p className="drawer__unclaimed-note small muted">
+                  This place is open — no one has claimed it yet. Invite the relative who belongs
+                  here so they can make it their own.
+                </p>
+              )}
             </div>
+
+            {(detail.viewer_can_manage || detail.can_add_child) && (
+              <div className="drawer__actions">
+                {detail.viewer_can_manage && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      if (editing) {
+                        setEditing(false);
+                        setEditError("");
+                      } else {
+                        beginEdit();
+                      }
+                    }}
+                  >
+                    <PencilIcon size={15} /> {editing ? "Close editor" : "Edit place"}
+                  </button>
+                )}
+                {detail.can_add_child && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      if (addingRelative) {
+                        setAddingRelative(false);
+                        setRelativeError("");
+                      } else {
+                        beginAddRelative();
+                      }
+                    }}
+                  >
+                    <PlusIcon size={15} /> {addingRelative ? "Close" : "Add relative"}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {editing && (
+              <section className="drawer-panel">
+                <h3>Edit this place</h3>
+                <form className="stack stack--tight" onSubmit={saveEdit}>
+                  <div className="field">
+                    <label htmlFor="node-edit-name">Full name</label>
+                    <input
+                      id="node-edit-name"
+                      className="input"
+                      value={editForm.full_name}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, full_name: event.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="node-edit-spouse">Partner or spouse</label>
+                    <input
+                      id="node-edit-spouse"
+                      className="input"
+                      value={editForm.spouse_name}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, spouse_name: event.target.value }))}
+                      placeholder="Optional"
+                      maxLength={120}
+                    />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="field">
+                      <label htmlFor="node-edit-birth">Birth year</label>
+                      <input
+                        id="node-edit-birth"
+                        className="input"
+                        type="number"
+                        min={1000}
+                        max={2200}
+                        value={editForm.birth_year}
+                        onChange={(event) => setEditForm((prev) => ({ ...prev, birth_year: event.target.value }))}
+                        placeholder="e.g. 1948"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="node-edit-death">Death year</label>
+                      <input
+                        id="node-edit-death"
+                        className="input"
+                        type="number"
+                        min={1000}
+                        max={2200}
+                        value={editForm.death_year}
+                        onChange={(event) => setEditForm((prev) => ({ ...prev, death_year: event.target.value }))}
+                        placeholder="If remembered"
+                      />
+                    </div>
+                  </div>
+                  {isKeeper && (
+                    <>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                        <div className="field">
+                          <label htmlFor="node-edit-gender">Gender</label>
+                          <select
+                            id="node-edit-gender"
+                            className="select"
+                            value={editForm.gender}
+                            onChange={(event) => setEditForm((prev) => ({ ...prev, gender: event.target.value }))}
+                          >
+                            <option value="male">Male</option>
+                            <option value="female">Female</option>
+                            <option value="other">Other</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="node-edit-order">Birth order</label>
+                          <input
+                            id="node-edit-order"
+                            className="input"
+                            type="number"
+                            min={1}
+                            max={999}
+                            value={editForm.birth_order}
+                            onChange={(event) => setEditForm((prev) => ({ ...prev, birth_order: event.target.value }))}
+                          />
+                        </div>
+                      </div>
+                      <label className="check-field">
+                        <input
+                          type="checkbox"
+                          checked={editForm.is_twin}
+                          onChange={(event) => setEditForm((prev) => ({ ...prev, is_twin: event.target.checked }))}
+                        />
+                        <span>
+                          <b>Twin</b>
+                          <small>Mark this place as part of a twin pair.</small>
+                        </span>
+                      </label>
+                    </>
+                  )}
+                  <div className="field">
+                    <label htmlFor="node-edit-story">Life story</label>
+                    <textarea
+                      id="node-edit-story"
+                      className="textarea"
+                      value={editForm.life_story}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, life_story: event.target.value }))}
+                      placeholder="The story of this life, in their own words or yours…"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="node-edit-notes">Notes</label>
+                    <textarea
+                      id="node-edit-notes"
+                      className="textarea"
+                      value={editForm.notes}
+                      onChange={(event) => setEditForm((prev) => ({ ...prev, notes: event.target.value }))}
+                      placeholder="A memory, a place, a detail to keep…"
+                    />
+                  </div>
+                  {editError && <p className="form-error" role="alert">{editError}</p>}
+                  <div className="drawer__form-actions">
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => setEditing(false)} disabled={savingEdit}>
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn btn--primary btn--sm" disabled={savingEdit}>
+                      {savingEdit ? "Saving…" : "Save changes"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+
+            {addingRelative && (
+              <section className="drawer-panel">
+                <h3>Add a relative</h3>
+                <p className="small muted">
+                  Add a new place directly beneath <b>{detail.node.full_name}</b>, then invite them
+                  to claim it.
+                </p>
+                <form className="stack stack--tight" onSubmit={addRelative}>
+                  <div className="field">
+                    <label htmlFor="relative-name">Their full name</label>
+                    <input
+                      id="relative-name"
+                      className="input"
+                      value={relativeForm.full_name}
+                      onChange={(event) => setRelativeForm((prev) => ({ ...prev, full_name: event.target.value }))}
+                      placeholder="e.g. Ada Okonkwo"
+                      required
+                    />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="field">
+                      <label htmlFor="relative-gender">Gender</label>
+                      <select
+                        id="relative-gender"
+                        className="select"
+                        value={relativeForm.gender}
+                        onChange={(event) => setRelativeForm((prev) => ({ ...prev, gender: event.target.value }))}
+                      >
+                        <option value="male">Male</option>
+                        <option value="female">Female</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="relative-order">Birth order</label>
+                      <input
+                        id="relative-order"
+                        className="input"
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={relativeForm.birth_order}
+                        onChange={(event) => setRelativeForm((prev) => ({ ...prev, birth_order: event.target.value }))}
+                        placeholder="Optional"
+                      />
+                    </div>
+                  </div>
+                  <label className="check-field">
+                    <input
+                      type="checkbox"
+                      checked={relativeForm.is_twin}
+                      onChange={(event) => setRelativeForm((prev) => ({ ...prev, is_twin: event.target.checked }))}
+                    />
+                    <span>
+                      <b>Twin</b>
+                      <small>Mark this place as part of a twin pair.</small>
+                    </span>
+                  </label>
+                  <div className="field">
+                    <label htmlFor="relative-notes">Notes</label>
+                    <textarea
+                      id="relative-notes"
+                      className="textarea"
+                      value={relativeForm.notes}
+                      onChange={(event) => setRelativeForm((prev) => ({ ...prev, notes: event.target.value }))}
+                      placeholder="Anything worth remembering about them…"
+                    />
+                  </div>
+                  {relativeError && <p className="form-error" role="alert">{relativeError}</p>}
+                  <div className="drawer__form-actions">
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAddingRelative(false)} disabled={savingRelative}>
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn btn--primary btn--sm" disabled={savingRelative}>
+                      {savingRelative ? "Adding…" : "Add to the tree"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
 
             {detail.node.life_story && <p className="drawer__story">{detail.node.life_story}</p>}
             {!detail.node.life_story && detail.node.notes && <p className="drawer__story">{detail.node.notes}</p>}

@@ -26,6 +26,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-family}:${POSTGRES_PASSWORD:-family_dev_password}@db:5432/${POSTGRES_DB:-family}
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      # Passed through from .env so container links (reset emails, invites)
+      # point at the public origin rather than the internal service name.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-console}
     ports:
       - "${APP_PORT:-8000}:8000"
     volumes:

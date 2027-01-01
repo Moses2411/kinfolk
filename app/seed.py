@@ -978,6 +978,16 @@ def seed_database(
         db.add(admin)
         db.flush()
         admin_created = True
+    from app.membership import add_membership
+
+    if not any(item.tree_id == tree.id for item in admin.memberships):
+        add_membership(
+            db, admin, gen_one["Moses"], UserRole.TREE_ADMIN, tree=tree
+        )
+    # The seeded founder is also the initial platform moderator. This is an
+    # upgrade path for existing databases where the column was just added.
+    if not admin.is_platform_admin:
+        admin.is_platform_admin = True
 
     # Welcome posts -------------------------------------------------------
     posts_created = 0

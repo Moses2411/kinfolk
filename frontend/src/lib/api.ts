@@ -2,8 +2,10 @@
 
 const API = "/api";
 const TOKEN_KEY = "kinfolk.token";
+const HOUSE_KEY = "kinfolk.house";
 
 let token: string | null = localStorage.getItem(TOKEN_KEY);
+let activeHouse: string | null = localStorage.getItem(HOUSE_KEY);
 
 export function getToken(): string | null {
   return token;
@@ -13,6 +15,16 @@ export function setToken(value: string | null): void {
   token = value;
   if (value) localStorage.setItem(TOKEN_KEY, value);
   else localStorage.removeItem(TOKEN_KEY);
+}
+
+export function getActiveHouse(): string | null {
+  return activeHouse;
+}
+
+export function setActiveHouse(value: string | null): void {
+  activeHouse = value;
+  if (value) localStorage.setItem(HOUSE_KEY, value);
+  else localStorage.removeItem(HOUSE_KEY);
 }
 
 export class ApiError extends Error {
@@ -38,6 +50,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   const { method = "GET", body, formData, params } = options;
   const headers = new Headers();
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (activeHouse) headers.set("X-House", activeHouse);
 
   let url = API + path;
   if (params) {
@@ -61,6 +74,8 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
 
   if (res.status === 401) {
     setToken(null);
+    // Let the auth provider drop the stale user object and re-render guests.
+    window.dispatchEvent(new Event("kinfolk:unauthorized"));
     throw new ApiError("Your session has expired. Please sign in again.", 401);
   }
 

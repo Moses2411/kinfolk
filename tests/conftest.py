@@ -9,6 +9,10 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["ADMIN_EMAIL"] = "moses@kinfolk.app"
 os.environ["ADMIN_PASSWORD"] = "Heritage#Moses2024"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="kinfolk-test-media-")
+# A low PBKDF2 work factor keeps the suite fast; production defaults stay 600k.
+os.environ["PASSWORD_HASH_ITERATIONS"] = "10000"
+os.environ["EMAIL_BACKEND"] = "console"
+os.environ["PUBLIC_BASE_URL"] = ""
 
 from collections.abc import Generator
 

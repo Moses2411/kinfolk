@@ -361,8 +361,33 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
         }
         if (isSelected || isViewer || isActiveBranch || hovered || isRoot) ctx!.restore();
 
-        // Instagram-style story ring for members with a recent post.
+        // Story-style ring for members who shared a permanent post in the last 7 days.
         if (isStory) drawStoryRing(ctx!, sx, sy, radius + 4);
+
+        // Open/unclaimed place: dotted ring and a small plus marker.
+        if (!node.claimed) {
+          ctx!.save();
+          ctx!.strokeStyle = "rgba(230, 199, 137, 0.9)";
+          ctx!.lineWidth = 1.5;
+          ctx!.setLineDash([3, 3]);
+          ctx!.beginPath();
+          ctx!.arc(sx, sy, radius + 4.5, 0, Math.PI * 2);
+          ctx!.stroke();
+          ctx!.setLineDash([]);
+          const badgeX = sx + radius * 0.78;
+          const badgeY = sy - radius * 0.78;
+          const badgeR = 7 * scale;
+          ctx!.fillStyle = "#e6c789";
+          ctx!.beginPath();
+          ctx!.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
+          ctx!.fill();
+          ctx!.fillStyle = "#1f1913";
+          ctx!.font = `700 ${Math.max(9, Math.round(11 * scale))}px "Inter", system-ui, sans-serif`;
+          ctx!.textAlign = "center";
+          ctx!.textBaseline = "middle";
+          ctx!.fillText("+", badgeX, badgeY + 0.5);
+          ctx!.restore();
+        }
 
         // Name label — always shown under every node.
         {
@@ -406,7 +431,7 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
           const node = idMap.get(hoverId)!;
           const gen = node.generation === 0 ? "Root" : node.generation === 1 ? "Branch" : "Rising generation";
           const rel = node.relationship && node.relationship !== "you" ? `your ${node.relationship}` : gen;
-          const tip = `${node.full_name} · ${rel}${node.spouse_name ? ` · with ${node.spouse_name}` : ""}`;
+          const tip = `${node.full_name} · ${rel}${node.spouse_name ? ` · with ${node.spouse_name}` : ""}${node.claimed ? "" : " · Unclaimed"}`;
           ctx!.font = "600 13px system-ui";
           const tw = ctx!.measureText(tip).width;
           const tx = Math.min(Math.max(pr.sx, tw / 2 + 12), width - tw / 2 - 12);
@@ -571,8 +596,9 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
       <div className="tree-stage">
         <canvas ref={canvasRef} className="tree-canvas" />
         <div className="tree-legend">
-          <span className="legend-chip"><span className="legend-dot" style={{ background: "conic-gradient(#f58529, #feda75, #dd2a7b, #8134af, #f58529)" }} /> New story</span>
+          <span className="legend-chip"><span className="legend-dot" style={{ background: "conic-gradient(#f58529, #feda75, #dd2a7b, #8134af, #f58529)" }} /> Recent post</span>
           <span className="legend-chip"><span className="legend-dot" style={{ background: "#e6c789" }} /> You</span>
+          <span className="legend-chip"><span className="legend-dot legend-dot--open" /> Open place</span>
         </div>
         <div className="tree-hint">Drag to orbit · scroll to zoom · tap a name to open its record</div>
       </div>
@@ -583,7 +609,7 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
 function NodeCard({ node, selected, isViewer, onClick }: { node: TreeNode; selected: boolean; isViewer: boolean; onClick: () => void }) {
   const color = avatarColor(node.full_name);
   return (
-    <button className={`node-card ${selected ? "active" : ""}`} onClick={onClick}>
+    <button className={`node-card ${selected ? "active" : ""} ${node.claimed ? "" : "node-card--unclaimed"}`} onClick={onClick}>
       <span className="avatar" style={{ background: color.bg, color: color.fg }}>
         {node.photo_thumb_url ? (
           <img src={node.photo_thumb_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
@@ -607,6 +633,7 @@ function NodeCard({ node, selected, isViewer, onClick }: { node: TreeNode; selec
                 : "Rising generation"}
           {node.spouse_name ? ` · with ${node.spouse_name}` : ""}
         </span>
+        {!node.claimed && <span className="badge badge--unclaimed">Unclaimed</span>}
       </span>
     </button>
   );

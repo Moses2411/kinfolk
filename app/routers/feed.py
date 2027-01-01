@@ -10,12 +10,19 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app import home_service
 from app.audit import record_audit
-from app.auth import AdminUser, CurrentUser, require_verified_member
+from app.auth import (
+    ActiveUser,
+    HouseAdmin,
+    HouseMember,
+    require_verified_member,
+)
 from app.database import get_db
 from app.graph import branch_of, node_index
+from app.membership import membership_for_tree
 from app.media_service import delete_asset_files
 from app.models import (
     AuditLog,
+    FamilyMembership,
     FamilyNode,
     FamilyPost,
     FamilyTree,
@@ -52,19 +59,32 @@ Member = Annotated[User, Depends(require_verified_member)]
 
 @router.get("/home", response_model=HomeFeedResponse)
 def home(
-    user: CurrentUser,
+    user: ActiveUser,
     db: DbSession,
     before_id: int | None = None,
     limit: int = 20,
 ) -> HomeFeedResponse:
-    """Unified home timeline: family + followed public stories + curated fallback."""
+    """Unified home timeline: family + followed public stories + curated fallback.
+
+    Accounts still waiting in the vouch lobby are intentionally limited to the
+    lobby endpoints until two members approve them.
+    """
     return home_service.build_home_feed(db, user, limit=limit, before_id=before_id)
 
 
-def _tree_id_for(user: User) -> int:
-    if user.family_node is None:
-        raise HTTPException(status_code=403, detail="Your account is not linked to a tree.")
-    return user.family_node.tree_id
+def _post_and_membership(
+    db: Session, user: User, post_id: int
+) -> tuple[FamilyPost, FamilyMembership, FamilyTree]:
+    post = db.get(FamilyPost, post_id)
+    if post is None:
+        raise HTTPException(status_code=404, detail="Family post not found.")
+    membership = membership_for_tree(user, post.tree_id)
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Family post not found.")
+    tree = db.get(FamilyTree, post.tree_id)
+    if tree is None:
+        raise HTTPException(status_code=404, detail="Family post not found.")
+    return post, membership, tree
 
 
 def _resolve_branch(db: Session, tree_id: int, node_id: int | None) -> int | None:
@@ -85,7 +105,7 @@ def _resolve_branch(db: Session, tree_id: int, node_id: int | None) -> int | Non
 
 @router.get("/posts", response_model=PostListResponse)
 def list_posts(
-    user: Member,
+    house: HouseMember,
     db: DbSession,
     branch_node_id: int | None = None,
     category: PostCategory | None = None,
@@ -93,7 +113,8 @@ def list_posts(
     mine: bool = False,
     limit: int = 20,
 ) -> PostListResponse:
-    tree_id = _tree_id_for(user)
+    user = house.user
+    tree_id = house.tree.id
     limit = max(1, min(limit, 50))
     query = (
         select(FamilyPost)
@@ -125,7 +146,7 @@ def list_posts(
         posts = posts[:limit]
         next_cursor = posts[-1].id
     return PostListResponse(
-        items=[post_payload(post, user) for post in posts],
+        items=[post_payload(post, user, house.membership) for post in posts],
         next_cursor=next_cursor,
     )
 
@@ -134,13 +155,12 @@ def list_posts(
 def create_post(
     payload: PostCreate,
     request: Request,
-    user: Member,
+    house: HouseMember,
     db: DbSession,
 ) -> PostRead:
-    tree_id = _tree_id_for(user)
-    tree = db.get(FamilyTree, tree_id)
-    if tree is None:
-        raise HTTPException(status_code=404, detail="Family tree not found.")
+    user = house.user
+    tree = house.tree
+    tree_id = tree.id
     visibility = (
         PostVisibility.PUBLIC
         if payload.visibility == PostVisibility.PUBLIC
@@ -203,7 +223,7 @@ def create_post(
     )
     db.commit()
     db.refresh(post)
-    return post_payload(post, user)
+    return post_payload(post, user, house.membership)
 
 
 @router.delete("/posts/{post_id}", response_model=MessageResponse)
@@ -213,11 +233,12 @@ def delete_post(
     user: Member,
     db: DbSession,
 ) -> MessageResponse:
-    tree_id = _tree_id_for(user)
-    post = db.get(FamilyPost, post_id)
-    if post is None or post.tree_id != tree_id:
-        raise HTTPException(status_code=404, detail="Post not found.")
-    if post.author_user_id != user.id and user.role != UserRole.TREE_ADMIN:
+    post, membership, tree = _post_and_membership(db, user, post_id)
+    tree_id = tree.id
+    if (
+        post.author_user_id != user.id
+        and membership.role != UserRole.TREE_ADMIN
+    ):
         raise HTTPException(
             status_code=403, detail="Only the author or a tree admin can remove this post."
         )
@@ -247,9 +268,12 @@ def edit_post(
     user: Member,
     db: DbSession,
 ) -> PostRead:
-    tree_id = _tree_id_for(user)
-    post = _post_for_member(db, tree_id, post_id)
-    if post.author_user_id != user.id and user.role != UserRole.TREE_ADMIN:
+    post, membership, tree = _post_and_membership(db, user, post_id)
+    tree_id = tree.id
+    if (
+        post.author_user_id != user.id
+        and membership.role != UserRole.TREE_ADMIN
+    ):
         raise HTTPException(
             status_code=403, detail="Only the author or a tree admin can edit this post."
         )
@@ -260,7 +284,7 @@ def edit_post(
         changes["visibility"] = (
             PostVisibility.PUBLIC
             if changes["visibility"] == PostVisibility.PUBLIC
-            and db.get(FamilyTree, tree_id).visibility == FamilyVisibility.PUBLIC
+            and tree.visibility == FamilyVisibility.PUBLIC
             else PostVisibility.PRIVATE
         )
     for field, value in changes.items():
@@ -277,7 +301,7 @@ def edit_post(
     )
     db.commit()
     db.refresh(post)
-    return post_payload(post, user)
+    return post_payload(post, user, membership)
 
 
 @router.post(
@@ -292,8 +316,8 @@ def report_post(
     user: Member,
     db: DbSession,
 ) -> MessageResponse:
-    tree_id = _tree_id_for(user)
-    post = _post_for_member(db, tree_id, post_id)
+    post, membership, tree = _post_and_membership(db, user, post_id)
+    tree_id = tree.id
     if post.author_user_id == user.id:
         raise HTTPException(status_code=400, detail="You cannot report your own post.")
     existing = db.scalar(
@@ -318,21 +342,13 @@ def report_post(
     return MessageResponse(message="Thanks for reporting this. A tree admin will review it.")
 
 
-def _post_for_member(db: Session, tree_id: int, post_id: int) -> FamilyPost:
-    post = db.get(FamilyPost, post_id)
-    if post is None or post.tree_id != tree_id:
-        raise HTTPException(status_code=404, detail="Family post not found.")
-    return post
-
-
 @router.post("/posts/{post_id}/react", response_model=ReactionActionResponse)
 def react_to_family_post(
     post_id: int,
     user: Member,
     db: DbSession,
 ) -> ReactionActionResponse:
-    tree_id = _tree_id_for(user)
-    post = _post_for_member(db, tree_id, post_id)
+    post, membership, tree = _post_and_membership(db, user, post_id)
     existing = db.scalar(
         select(StoryReaction).where(
             StoryReaction.post_id == post.id,
@@ -359,18 +375,22 @@ def family_post_comments(
     db: DbSession,
     limit: int = 100,
 ) -> list[StoryCommentRead]:
-    tree_id = _tree_id_for(user)
-    post = _post_for_member(db, tree_id, post_id)
+    post, membership, tree = _post_and_membership(db, user, post_id)
     comments = list(
         db.scalars(
             select(StoryComment)
-            .where(StoryComment.post_id == post.id)
+            .where(
+                StoryComment.post_id == post.id,
+                StoryComment.is_hidden.is_(False),
+            )
             .options(joinedload(StoryComment.user), selectinload(StoryComment.reactions))
             .order_by(StoryComment.created_at.asc(), StoryComment.id.asc())
             .limit(max(1, min(limit, 200)))
         ).all()
     )
-    return [comment_payload(comment, user) for comment in comments]
+    return [
+        comment_payload(comment, user, post.tree_id) for comment in comments
+    ]
 
 
 @router.post(
@@ -385,11 +405,11 @@ def comment_on_family_post(
     user: Member,
     db: DbSession,
 ) -> StoryCommentRead:
-    tree_id = _tree_id_for(user)
-    post = _post_for_member(db, tree_id, post_id)
+    post, membership, tree = _post_and_membership(db, user, post_id)
+    tree_id = tree.id
     if payload.parent_id is not None:
         parent = db.get(StoryComment, payload.parent_id)
-        if parent is None or parent.post_id != post.id:
+        if parent is None or parent.post_id != post.id or parent.is_hidden:
             raise HTTPException(status_code=404, detail="The comment you are replying to was not found.")
     comment = StoryComment(
         post_id=post.id,
@@ -412,7 +432,7 @@ def comment_on_family_post(
     )
     db.commit()
     db.refresh(comment)
-    return comment_payload(comment, user)
+    return comment_payload(comment, user, post.tree_id)
 
 
 @router.post("/comments/{comment_id}/react", response_model=ReactionActionResponse)
@@ -421,13 +441,16 @@ def react_to_family_comment(
     user: Member,
     db: DbSession,
 ) -> ReactionActionResponse:
-    tree_id = _tree_id_for(user)
     comment = db.scalar(
         select(StoryComment)
         .where(StoryComment.id == comment_id)
         .options(joinedload(StoryComment.post))
     )
-    if comment is None or comment.post.tree_id != tree_id:
+    if (
+        comment is None
+        or comment.is_hidden
+        or membership_for_tree(user, comment.post.tree_id) is None
+    ):
         raise HTTPException(status_code=404, detail="Comment not found.")
     existing = db.scalar(
         select(StoryCommentReaction).where(
@@ -452,7 +475,7 @@ def react_to_family_comment(
 
 @router.get("/audit", response_model=AuditListResponse)
 def audit_log(
-    admin: AdminUser,
+    house: HouseAdmin,
     db: DbSession,
     action: Literal[
         "all",
@@ -475,7 +498,7 @@ def audit_log(
     ] = "all",
     limit: int = 80,
 ) -> AuditListResponse:
-    tree_id = _tree_id_for(admin)
+    tree_id = house.tree.id
     query = (
         select(AuditLog)
         .where((AuditLog.tree_id == tree_id) | (AuditLog.tree_id.is_(None)))

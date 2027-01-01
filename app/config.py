@@ -26,9 +26,12 @@ class Settings(BaseSettings):
 
     # Application ---------------------------------------------------------
     app_name: str = "KinFolk"
-    app_tagline: str = "The Joseph Edache Family Heritage Tree"
+    app_tagline: str = "The living heritage network for every family"
     environment: Literal["development", "production", "test"] = "development"
     api_prefix: str = "/api"
+    # Canonical public origin used in invite / reset links and emails, e.g.
+    # "https://kinfolk.example". When empty, the request's own base URL is used.
+    public_base_url: str = ""
 
     # Persistence ---------------------------------------------------------
     # Local default is SQLite so the app can be evaluated without Docker.
@@ -45,10 +48,24 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     media_max_upload_mb: int = 10
     media_url_expire_minutes: int = 180
+    media_signing_key: str = ""
     password_min_length: int = 8
     password_hash_iterations: int = 600_000
     login_max_failures: int = 12
     login_failure_window_seconds: int = 300
+    password_reset_expire_minutes: int = 30
+
+    # Email / account recovery -------------------------------------------
+    # "console" logs messages instead of sending them (perfect for local
+    # development). Set EMAIL_BACKEND=smtp and the SMTP_* values in production.
+    email_backend: Literal["console", "smtp"] = "console"
+    email_from: str = "KinFolk <no-reply@kinfolk.local>"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
 
     # Seeded founder / tree admin ----------------------------------------
     admin_email: EmailStr = "moses@kinfolk.app"
@@ -72,17 +89,39 @@ class Settings(BaseSettings):
             raise ValueError("ADMIN_PASSWORD must contain at least 8 characters")
         return value
 
+    @field_validator("public_base_url")
+    @classmethod
+    def clean_public_base_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
     @property
     def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        if self.public_base_url.startswith(("http://", "https://")):
+            origin = "/".join(self.public_base_url.split("/")[:3])
+            if origin not in origins:
+                origins.append(origin)
+        return origins
 
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
 
     @property
+    def is_development(self) -> bool:
+        return self.environment == "development"
+
+    @property
+    def is_test(self) -> bool:
+        return self.environment == "test"
+
+    @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
+
+    @property
+    def smtp_configured(self) -> bool:
+        return self.email_backend == "smtp" and bool(self.smtp_host)
 
 
 @lru_cache

@@ -28,7 +28,7 @@ settings = get_settings()
 UPLOAD_ROOT = Path(settings.upload_dir).resolve()
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
-ALLOWED_PURPOSES = {"post", "profile", "tree"}
+ALLOWED_PURPOSES = {"post", "profile", "tree", "story"}
 # Post photographs are never cropped: the whole image is preserved, scaled to
 # fit within a generous box while keeping its natural aspect ratio. The feed
 # renders the full frame over a blurred backdrop so nothing is ever lost.
@@ -48,11 +48,19 @@ def ensure_upload_root() -> Path:
     return UPLOAD_ROOT
 
 
+def _signing_key() -> bytes:
+    """Dedicated media signing key, derived from the JWT secret when unset."""
+
+    if settings.media_signing_key:
+        return settings.media_signing_key.encode("utf-8")
+    return hmac.new(
+        settings.jwt_secret_key.encode("utf-8"), b"kinfolk-media-urls", hashlib.sha256
+    ).digest()
+
+
 def _signature(asset_id: int, size: str, expires: int) -> str:
     message = f"{asset_id}:{size}:{expires}".encode("utf-8")
-    return hmac.new(
-        settings.jwt_secret_key.encode("utf-8"), message, hashlib.sha256
-    ).hexdigest()
+    return hmac.new(_signing_key(), message, hashlib.sha256).hexdigest()
 
 
 def signed_media_url(asset: MediaAsset, size: str = "full") -> str:
@@ -83,7 +91,7 @@ def media_read(asset: MediaAsset) -> MediaRead:
 def resolve_asset_path(asset: MediaAsset, size: str) -> Path:
     relative = asset.thumbnail_filename if size == "thumb" else asset.filename
     path = (UPLOAD_ROOT / relative).resolve()
-    if not str(path).startswith(str(UPLOAD_ROOT)):
+    if not path.is_relative_to(UPLOAD_ROOT):
         raise MediaError("Invalid media path.")
     return path
 
@@ -106,17 +114,22 @@ def save_image(
         raise MediaError(
             f"Photographs must be smaller than {settings.media_max_upload_mb} MB."
         )
+    # Validate format and dimensions from the header *before* decoding pixels,
+    # so a decompression bomb never gets decoded.
+    Image.MAX_IMAGE_PIXELS = 40_000_000
     try:
         image = Image.open(BytesIO(data))
+        if image.format not in ALLOWED_FORMATS:
+            raise MediaError("Only JPEG, PNG and WebP photographs are supported.")
+        if image.width < 40 or image.height < 40:
+            raise MediaError("That photograph is too small.")
+        if image.width * image.height > 40_000_000:
+            raise MediaError("That photograph is too large in pixel dimensions.")
         image.load()
+    except MediaError:
+        raise
     except Exception as exc:  # pragma: no cover - Pillow raises many subclasses
         raise MediaError("That file could not be read as a photograph.") from exc
-    if image.format not in ALLOWED_FORMATS:
-        raise MediaError("Only JPEG, PNG and WebP photographs are supported.")
-    if image.width < 40 or image.height < 40:
-        raise MediaError("That photograph is too small.")
-    if image.width * image.height > 40_000_000:
-        raise MediaError("That photograph is too large in pixel dimensions.")
 
     image = ImageOps.exif_transpose(image)
     has_alpha = image.mode in {"RGBA", "LA"} or (

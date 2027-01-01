@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 
-from app.models import FamilyNode, User, UserRole
+from app.models import FamilyMembership, FamilyNode, UserRole
 
 
 def ordered_nodes(nodes: list[FamilyNode]) -> list[FamilyNode]:
@@ -78,37 +78,39 @@ def ancestor_ids(nodes: list[FamilyNode], start_id: int) -> set[int]:
     return found
 
 
-def can_manage_node(user: User, node: FamilyNode) -> bool:
-    if user.role == UserRole.TREE_ADMIN:
-        return True
-    if user.family_node_id is None:
+def can_manage_node(membership: FamilyMembership | None, node: FamilyNode) -> bool:
+    if membership is None or membership.tree_id != node.tree_id:
         return False
-    if node.id == user.family_node_id:
+    if membership.role == UserRole.TREE_ADMIN:
+        return True
+    if node.id == membership.node_id:
         return True
     # A member manages unclaimed minor children in their household. Once a
     # child has claimed their own account, their record belongs to them.
-    if node.claimed_by_user is not None:
+    if node.claim_membership is not None:
         return False
     return (
-        node.managed_by_parent_id == user.family_node_id
-        or node.parent_node_id == user.family_node_id
+        node.managed_by_parent_id == membership.node_id
+        or node.parent_node_id == membership.node_id
     )
 
 
-def can_add_child(user: User, node: FamilyNode) -> bool:
-    if user.role == UserRole.TREE_ADMIN:
-        return True
-    if user.family_node_id is None:
+def can_add_child(membership: FamilyMembership | None, node: FamilyNode) -> bool:
+    if membership is None or membership.tree_id != node.tree_id:
         return False
-    return node.id == user.family_node_id
+    if membership.role == UserRole.TREE_ADMIN:
+        return True
+    return node.id == membership.node_id
 
 
-def can_invite_node(user: User, node: FamilyNode, nodes: list[FamilyNode]) -> bool:
-    if user.role == UserRole.TREE_ADMIN:
-        return True
-    if user.family_node_id is None:
+def can_invite_node(
+    membership: FamilyMembership | None, node: FamilyNode, nodes: list[FamilyNode]
+) -> bool:
+    if membership is None or membership.tree_id != node.tree_id:
         return False
-    return node.id in descendant_ids(nodes, user.family_node_id)
+    if membership.role == UserRole.TREE_ADMIN:
+        return True
+    return node.id in descendant_ids(nodes, membership.node_id)
 
 
 def is_branch_relative(voter: FamilyNode | None, claimed: FamilyNode, nodes: list[FamilyNode]) -> bool:

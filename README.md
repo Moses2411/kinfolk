@@ -1,8 +1,9 @@
-# KinFolk — Family Heritage Network
+# KinFolk — The living constellation of your family
 
-A private family heritage tree **and** a public social platform for genealogies, anchored by the seeded **Joseph Edache Family**. KinFolk brings together a living 3D family constellation, a photo-first social feed with likes and comments, member profile pictures, a public **Heritage Atlas** of remarkable family houses, and a strict kinship gate that keeps outsiders out of private trees.
+**KinFolk** is an open heritage platform for every family. Anyone can explore the **Heritage Atlas**, found a family house, grow a kinship-verified tree, share stories and photographs, and invite relatives to claim their prepared place. The seeded **Joseph Edache Family** is just one house now — and it stays private unless its keeper chooses to publish it.
 
-Built with **FastAPI · PostgreSQL / SQLite · SQLAlchemy 2 · Pydantic v2 · Pillow · React + TypeScript + Vite PWA**.
+- **Brand:** evergreen + gold on warm parchment, Fraunces display + Inter body, and a text-only “Kinfolk” wordmark shared by the navigation, auth screens, favicon and PWA icons.
+- **Built with:** FastAPI · PostgreSQL / SQLite · SQLAlchemy 2 · Pydantic v2 · Pillow · React 18 + TypeScript + Vite PWA.
 
 ---
 
@@ -12,19 +13,19 @@ Built with **FastAPI · PostgreSQL / SQLite · SQLAlchemy 2 · Pydantic v2 · Pi
 
 ```bash
 cp .env.example .env
-# Strongly recommended: set a fresh JWT_SECRET_KEY and ADMIN_PASSWORD in .env
+# Strongly recommended: set fresh JWT_SECRET_KEY, MEDIA_SIGNING_KEY and ADMIN_PASSWORD in .env
 docker compose up --build
 ```
 
 Open **http://localhost:8000**. PostgreSQL data and uploaded photographs persist in named volumes (`family_postgres`, `family_uploads`).
 
-**Default founder credentials**
+**Default keeper / platform moderator credentials**
 
 | Field | Value |
 | --- | --- |
 | Email | `moses@kinfolk.app` |
 | Password | `Heritage#Moses2024` |
-| Role | `tree_admin` |
+| Role | `tree_admin` (Joseph Edache Family) + platform moderator |
 
 > These credentials are documented for local evaluation. Change them in `.env` before the first production boot. The seed only applies `ADMIN_PASSWORD` when creating the account; it never overwrites an existing password.
 
@@ -44,9 +45,9 @@ copy .env.example .env        # Windows
 python -m uvicorn app.main:app --reload
 ```
 
-Open **http://127.0.0.1:8000**. The default `DATABASE_URL=sqlite:///./family.db` works immediately; startup creates and seeds the database. Uploaded photographs are stored under `./uploads` (override with `UPLOAD_DIR`). To start over, stop the server and delete `family.db*` and `uploads/`.
+Open **http://127.0.0.1:8000**. The default `DATABASE_URL=sqlite:///./family.db` works immediately; startup creates, upgrades and seeds the database. Uploaded photographs live under `./uploads`. To start over, stop the server and delete `family.db*` and `uploads/`.
 
-The web app is a **React + Vite** SPA served from `frontend/dist`. For local development you can either build it once:
+The web app is a **React + Vite** SPA served from `frontend/dist`. Build it once:
 
 ```bash
 cd frontend
@@ -59,65 +60,80 @@ python -m uvicorn app.main:app --reload
 …or run the Vite dev server (hot reload) alongside the API, which proxies `/api` to `:8000`:
 
 ```bash
-python -m uvicorn app.main:app --reload   # terminal 1
-cd frontend && npm install && npm run dev # terminal 2 → http://localhost:5173
+python -m uvicorn app.main:app --reload    # terminal 1
+cd frontend && npm install && npm run dev  # terminal 2 → http://localhost:5173
 ```
 
-Useful URLs: `/` (app), `/docs` (OpenAPI), `/api/health`, and `python -m app.seed` (idempotent manual seed).
+Useful URLs: `/` (landing or home), `/atlas` (Heritage Atlas), `/docs` (OpenAPI), `/api/health`, and `python -m app.seed` (idempotent manual seed).
+
+---
+
+## The journey
+
+### 1. New visitor → explorer
+
+- `/` is a public **landing page**: hero, live platform stats, how KinFolk works, featured houses and fresh public posts from `/api/discover/highlights`. Guests can follow a house and are guided to create an account with a safe `?next=` return path.
+- **Create account** makes an `explorer` (name, email, password, optional place). Explorers never see a private tree.
+- **Forgot password** emails a single-use reset link (30-minute expiry, SMTP via env; console-logged in development with a `dev_reset_url` shown on-screen when SMTP is not configured).
+- After signup, explorers land on `/welcome`: **found a family house** or **explore the Atlas**.
+- `/atlas` offers debounced search, five sort lenses (legacy, generations, lives, interaction, newest), house cards and load-more. `/families/{slug}` is the public house profile with origin story, public lineage, permanent public posts, follow and a **join** flow that lets a signed-in explorer pick an open place and enter the lobby (`POST /auth/lobby-attach`).
+
+### 2. Founding a house → keeper
+
+- `POST /api/discover/families` creates a public house with name, home town, founding year, motto, cover mood, origin story and optional co-root. The founder becomes its `tree_admin` (keeper) with a starter public post and their own root node.
+- Keepers land on `/tree?welcome=1` with a four-step checklist: **invite relatives**, **share the first post**, **gather two vouches** and **choose house privacy** (private by default, or listed in the Atlas).
+- **House settings** (`/settings?tab=house`) manage home town, motto, origin story, cover theme and private/public visibility. Public houses share posts to their public archive; private houses keep everything family-only.
+
+### 3. Invitations → claim → lobby → vouch
+
+- Invitations are single-use, node-bound, expiring and optionally protected by a hashed kinship challenge. Invite links now use **`/invite/{token}`** (legacy `?invite=` links redirect automatically).
+- Invitees see the **"Prepared for you"** narrative card (relationship, parent, inviter's story), claim their place (`POST /auth/claim`), and land in the lobby.
+- Accounts that request access without an invite enter `/lobby` as `pending_vouch` and see only the lobby until **two verified members** vouch — at least one being a branch relative or tree admin. `/lobby` polls `/auth/lobby-status` and flips automatically once promoted.
+- Verified members review the **vouch queue** in `/lobby` (`?status=pending|all`), add a note when vouching, and see history; admins can decline inline. `/api/auth/lobby-status` reports the current vouches and rejections.
+
+### 4. The private family home
+
+- **Home** (`/feed/home`) mixes posts from all your family houses, public posts from houses you follow, and curated Atlas posts. Above the permanent post composer sits a dedicated **24-hour story tray**: stories are scoped to the active house, can hold a photo and/or caption, and start a 5-second full-screen viewer with progress bars and keyboard navigation. Sidebar cards show your house, a good-to-know guide, and follow suggestions for explorers.
+- **Lineage** (`/tree`): the interactive 3D constellation, classic tree and list views; profile photos; member drawer with relationship path, life story, branch stories, invitation tools and household child creation; pending users see a lobby callout instead of the tree.
+- **Permanent posts:** up to four photos per post (10 MB limit by default, no-crop framing over a blurred backdrop), likes, comments, replies, and share links. Photo-only posts are welcome and remain in the family archive until removed.
+- **24-hour stories (different from posts):** photo/caption moments that vanish exactly 24 hours after posting, live only inside the active house, and never appear in the Atlas, comments or post feeds. Expired rows and story photo files are purged on startup and whenever stories are listed, created or deleted. All images are re-encoded through Pillow (EXIF stripped, WebP) and served through short-lived signed URLs.
+- **Membership & roles:** invite claim → active `member` linked to a node; explorer accounts can follow, react, comment and found a house but cannot read private trees, feeds, media or audit logs.
+
+| Capability | `tree_admin` | `member` | `explorer` | `pending_vouch` |
+| --- | :---: | :---: | :---: | :---: |
+| View private lineage, feed, photos | ✅ | ✅ | ❌ | ❌ |
+| Post photos / like / comment in family feed | ✅ | ✅ | ❌ | ❌ |
+| Reserve places / invite | ✅ anywhere | ✅ own branch | ❌ | ❌ |
+| Vouch for applicants / see vouch queue | ✅ | ✅ | ❌ | ❌ |
+| Decline lobby requests / audit log | ✅ | ❌ | ❌ | ❌ |
+| Browse Heritage Atlas, follow houses | ✅ | ✅ | ✅ | ❌ |
+| React / comment on public posts | ✅ | ✅ | ✅ | ❌ |
+| Found a new house | ❌ | ❌ | ✅ | ❌ |
+
+### 5. Settings, safety and moderation
+
+- `/settings` tabs: **Profile** (name, bio, place, avatar), **Account** (email, password change that returns a fresh token, sign out), **House** (keeper-only privacy/identity), and **Moderation** (platform moderators only).
+- **Change password** requires the current password and returns a fresh JWT; all other sessions are invalidated via a token version claim. Logout is stateless (token discarded client-side, best-effort `/auth/logout`).
+- **Community reports:** signed-in accounts can report public posts and comments. Moderators see the open queue with counts at `/settings?tab=moderation`, and can **dismiss** or **remove** with an optional note. Removed comments are hidden from counts and lists; removing a post hides it from public feeds. Sibling open reports on the same item resolve together.
+- **Account safeguards:** PBKDF2-HMAC-SHA256 (600,000 iterations) for passwords and kinship answers, SHA-256-hashed invite and reset tokens, credential and recovery rate limiting, generic responses on forgot-password, and password rules (8+ characters, at least one letter and one number).
 
 ---
 
 ## What is inside
 
-### 1. The 3D Family Constellation
+### Brand & shell
 
-The lineage opens in an interactive **3D constellation** built with real perspective projection, orbit drag, wheel zoom, depth-ordered glowing cards, and curved light filaments connecting lives.
+- `lib/auth.tsx` exposes `applyToken`, `refreshUser`, `setUser`, `safeNextPath`, `landingFor`; a 401 broadcasts `kinfolk:unauthorized` and clears the session.
+- `NavBar` has an account dropdown, guest actions and a mobile bottom bar; `Modal` traps focus, closes on Escape and restores focus; `Toast` handles info and error messages.
+- Accessible shell: skip link, `main#main`, labelled controls, radio-card house visibility picker, keyboard-visible focus rings, `prefers-reduced-motion` support.
+- PWA: refreshed `manifest.json`, cache bump `kinfolk-shell-v3.2.0`, wordmark-only favicon and icons regenerated via `python scripts/generate_icons.py`.
 
-- **Roots** sit at the heart; seven branches orbit around them; grandchildren bloom outward in depth.
-- Drag to orbit (yaw + pitch), scroll to zoom, fit-to-view, click any star to open its record.
-- **You are here**: the signed-in member's node glows and carries a "You" beacon.
-- **Profile photographs** appear as medallions on the constellation cards and as avatars across the list, drawer and header. Members upload their own from the member drawer, and a tree admin can upload on behalf of any member.
-- **Branch glow**: any Generation-1 branch carrying at least one family post glows with a warm halo and a ✦ "New story" spark in the 3D constellation, classic tree and list views. The glow refreshes as posts are shared or removed.
-- Selecting a person lights their direct bloodline and dims the rest of the constellation.
-- Twin grouping is preserved (Adriel & Anaya share `#7` and a twin marker).
-- A **Legacy Pulse** bar carries the house sigil, motto, generations, lives, keepers and twin bonds, plus the member's own place in the story.
-- **Legacy insights** below the canvas name the longest branch, the twin bond, and the rising edge of the family.
-- Three views are available from the lineage toolbar: **3D constellation**, **classic tree**, and a mobile-friendly **list**.
+### Heritage Atlas
 
-The member drawer adds the narrative layer: the exact line to Joseph & Veronica (with the root couple), **how you are connected to this person** (sibling, parent, spouse, etc.), life-span years, a life story, branch notes, recent branch stories, invitation tools and household child creation.
-
-The constellation is the default on desktop; mobile defaults to the list and keeps the 3D view one tap away.
-
-### 2. Photo-first social family feed
-
-The private family feed now behaves like a modern social network:
-
-- **Unified home timeline** (`/api/feed/home`): one scroll mixes your own family's posts, public stories from houses you follow, and — when your network is quiet — curated Atlas stories, so a brand-new account always lands on a living feed instead of an empty screen.
-- Compose a post with **up to four photographs** (JPEG, PNG, WebP) using the photo picker. Photos are uploaded immediately, shown as thumbnails, and can be removed before posting.
-- **No-crop framing**: every post photo is kept whole — resized to fit within a generous box while preserving its natural aspect ratio — and rendered full-frame over a blurred, zoomed copy of the same image that fills any letterbox bars. Multi-photo posts become a swipeable/arrow-driven carousel (`1 / 4`), never a ragged collage and never a crop.
-- Photo-only posts are welcome — a title and caption are generated if you leave them out.
-- **Likes** and **comments** on every family post, with recent comments shown inline, comment counts, "view all comments", double-click/tap-to-like on a photo, and a full-screen photo lightbox.
-- Captions, branch tags, category tags, author avatars, timestamps, visibility and delete controls round out each post.
-- **Profile pictures** upload as square 640×640 medallions (200×200 thumbnails) and can be set from the member drawer by the member or by an admin on their behalf.
-- The composer offers branch, category and visibility selectors. A **public house** can share a story to its public archive while keeping other posts family-only.
-- Every image is re-encoded through Pillow (EXIF stripped, resized, converted to WebP) and delivered via **short-lived signed URLs** rather than a public static folder.
-
-### 3. Public sign-up and the Heritage Atlas
-
-Anyone can create a free **explorer account** from the auth screen (`Create`) and enter the public side of KinFolk without gaining access to any private family tree.
-
-The **Heritage Atlas** is a ranked public directory of family houses:
-
-- **Rankings:** Legacy score, Longest lineage, Most interaction, Most lives, and Newest.
-- **Every card highlights:** family name, crest, home town, founding year, motto, generations, lives, branches, public stories, reactions, followers and legacy rank.
-- **Longest lineage spotlight** names the deepest house currently in view.
-- Search by family name, home town or motto; load more houses as the atlas grows.
-- **Follow / unfollow** houses; explorers get a personal **Following** shelf.
-- **Family house profiles** include a cover identity, origin story, generation-by-generation breakdown, branch index, legacy ledger, public story stream with photos, likes, comments, and house-following.
-- **Found a family house:** an explorer can create a new public house with a name, home town, founding year, motto, cover mood, origin story, and optional co-root. They immediately become that house's `tree_admin`, with a starter public story and their own root node, and can grow the tree from the lineage workspace.
-- Existing tree admins can open **House settings** from the lineage to add a home town, motto, origin story, cover mood and choose whether the house is listed publicly in the Atlas.
-
-Six public demonstration houses are seeded so the Atlas is alive on first boot:
+- Ranked public directory of family houses: legacy score, longest lineage, most interaction, most lives, newest.
+- Cards highlight crest, home town, founding year, motto, generations, lives, branches, public posts, reactions, followers and legacy rank.
+- House profiles include cover identity, origin story, generation-by-generation lineage with "Claimed" and "Place open" badges, branch index, legacy ledger and a public post stream with photos, likes and comments.
+- Six public demonstration houses are seeded so the Atlas is alive on first boot:
 
 | House | Home town | Founded | Generations |
 | --- | --- | --- | --- |
@@ -128,63 +144,17 @@ Six public demonstration houses are seeded so the Atlas is alive on first boot:
 | The Sinclair–Buchan Lineage | Edinburgh, Scotland | 1812 | 5 |
 | The Mwangi Heritage | Nairobi, Kenya | 1904 | 5 |
 
-They are populated with public stories by `KinFolk Archive`, reactions, comments and follows from seeded archive voices. They are read-only showcase archives until real keepers belong to them. The private Joseph Edache Family tree is **not** listed unless its admin publishes it.
+They are seeded with public posts by `KinFolk Archive`, reactions, comments and follows. The private **Joseph Edache Family** is **not** listed unless its admin publishes it.
 
-### 4. Narrative invitations — who they are and where they belong
-
-Invitations are still single-use, node-bound, expiring and optionally protected by a hashed kinship challenge — now with the story of the person attached:
-
-- **Existing unclaimed place:** choose the waiting node and add a relationship description plus a welcoming story.
-- **Reserve a new place:** choose **where in the tree** the person should be added (their parent), enter their name, gender, optional birth order and spouse, describe **who they are to the family**, and write the story of their place. KinFolk creates the reserved placeholder node immediately — with correct generation, branch, seniority, twin metadata and notes — and binds the invitation to it.
-- Members can reserve places only beneath their own node or inside their own branch; admins can place anywhere in their tree.
-- The claim page now opens with a **"Prepared for you by …"** narrative card showing the relationship, the parent, and the inviter's story, and pre-fills the invited name.
-- Claiming links the account to that exact place, consumes the token forever, and records everything in the audit log.
-
-### 5. Membership, roles and the vouch door
-
-Private family content remains gated:
-
-- Invite claim → active `member` linked to a node.
-- Lobby request → `pending_vouch`; sees only the lobby until **two verified members** vouch, at least one being a branch relative or tree admin.
-- Reject / revoke / expiry / claimed-place collisions and active-invite collisions are all guarded.
-- Invite tokens are stored as SHA-256 digests; challenge answers and passwords use PBKDF2-HMAC-SHA256 at 600,000 iterations.
-- **Explorers** can follow, react, comment and found houses, but cannot read any private tree, feed, media, member details or audit log.
-- A public house with no verified keepers cannot accept lobby requests.
-
-| Capability | `tree_admin` | `member` | `explorer` | `pending_vouch` |
-| --- | :---: | :---: | :---: | :---: |
-| View private lineage, feed, photos | ✅ | ✅ | ❌ | ❌ |
-| Post photos / like / comment in family feed | ✅ | ✅ | ❌ | ❌ |
-| Reserve places / issue invites | ✅ anywhere | ✅ own branch | ❌ | ❌ |
-| Vouch for applicants | ✅ | ✅ | ❌ | ❌ |
-| Reject lobby requests / audit log | ✅ | ❌ | ❌ | ❌ |
-| Browse Heritage Atlas & follow houses | ✅ | ✅ | ✅ | ❌ |
-| React / comment on public stories | ✅ | ✅ | ✅ | ❌ |
-| Found a new house | ❌ | ❌ | ✅ | ❌ |
-
----
-
-## The seeded Joseph Edache Family graph
+### The seeded Joseph Edache Family graph
 
 The seed is **idempotent** and disambiguates repeated names (root Joseph vs. grandchild Joseph; root Veronica vs. grandchild Veronica) by generation and parent.
 
-**Generation 0:** Joseph (patriarch) & Veronica (matriarch).
+- **Generation 0:** Joseph (patriarch) & Veronica (matriarch).
+- **Generation 1 (birth order):** 1 Alice (m. Emmanuel → Shalva) · 2 Blessing (m. James → Ella, Veronica, David, Joseph) · 3 Christiana · 4 Victoria (m. Davies → Eldad) · 5 Gloria (m. Femi → Uriel, Adriel (twin), Anaya (twin)) · 6 Moses · 7 Maria.
+- **Generation 2 (seniority):** #1 Ella → #2 Veronica → #3 David → #4 Joseph → #5 Eldad → #6 Uriel → #7 Adriel (twin) & #7 Anaya (twin) → #9 Shalva. The missing #8 follows the family brief exactly.
 
-**Generation 1 — strict birth order:**
-
-| # | Name | Spouse | Children |
-| --- | --- | --- | --- |
-| 1 | Alice | Emmanuel | Shalva |
-| 2 | Blessing | James | Ella, Veronica, David, Joseph |
-| 3 | Christiana | — | — |
-| 4 | Victoria | Davies | Eldad |
-| 5 | Gloria | Femi | Uriel, Adriel (twin), Anaya (twin) |
-| 6 | Moses | — | — |
-| 7 | Maria | — | — |
-
-**Generation 2 — seniority:** `#1 Ella` → `#2 Veronica` → `#3 David` → `#4 Joseph` → `#5 Eldad` → `#6 Uriel` → `#7 Adriel` (twin) & `#7 Anaya` (twin) → `#9 Shalva`. The missing `#8` follows the family brief exactly.
-
-The seed creates the verified **Moses** tree-admin account linked to Moses's node, three welcoming family posts, six public archive houses, public stories, archive voices, follows, reactions and comments.
+The seed creates the verified **Moses** tree-admin account (also platform moderator), linked to Moses's node, plus three welcoming family posts, the six public archive houses, archive voices, follows, reactions and comments.
 
 ---
 
@@ -194,49 +164,58 @@ The seed creates the verified **Moses** tree-admin account linked to Moses's nod
 Family/
 ├── app/
 │   ├── main.py               # app factory, lifespan, middleware, PWA hosting
-│   ├── config.py             # pydantic-settings (DB, JWT, uploads, CORS)
+│   ├── config.py             # pydantic-settings (DB, JWT, uploads, email, CORS)
 │   ├── database.py           # engine/session/Base + additive column upgrades
 │   ├── models.py             # FamilyTree, FamilyNode, User, InviteToken, VouchRequest,
-│   │                         # VouchApproval, FamilyPost, MediaAsset, FamilyFollow,
-│   │                         # StoryReaction, StoryComment, AuditLog
+│   │                         # VouchApproval, FamilyMembership, FamilyPost, FamilyStory,
+│   │                         # MediaAsset, FamilyFollow, StoryReaction, StoryComment,
+│   │                         # CommentReport, PostReport, PasswordResetToken, AuditLog
 │   ├── schemas.py            # strict Pydantic v2 contracts
-│   ├── auth.py               # PBKDF2, JWT, optional auth, role guards
+│   ├── auth.py               # PBKDF2, JWT (ver claim), optional auth, role guards
+│   ├── email_service.py      # console/SMTP mail + reset email builder
 │   ├── graph.py              # branch/subtree helpers, kinship BFS, permissions
 │   ├── presenters.py         # privacy-aware API shaping + signed media
 │   ├── media_service.py      # Pillow decode/re-encode, WebP, no-crop resize, signed URLs
-│   ├── home_service.py       # unified home timeline (family + following + discover)
-│   ├── discover_service.py   # Atlas metrics, rankings, profiles, social toggles
+│   ├── home_service.py       # unified home timeline (all member houses + following + discover)
+│   ├── membership.py         # active-house context from X-House / default house
+│   ├── story_service.py      # 24-hour story lifetime, expiry purge and story media cleanup
+│   ├── discover_service.py   # Atlas metrics, rankings, profiles, social toggles, highlights
 │   ├── seed.py               # idempotent Joseph Edache Family + public houses + archive voices
-│   ├── audit.py              # audit helper
-│   ├── ratelimit.py          # credential failure limiter
+│   ├── audit.py / ratelimit.py
 │   └── routers/
-│       ├── auth.py           # signup, login, claim, lobby, lobby-attach, me
-│       ├── discover.py       # directory, house profile, follow, reactions, comments, found house
-│       ├── media.py          # photo upload + signed image delivery
+│       ├── auth.py           # signup, login, claim, lobby, lobby-attach, recovery, me
+│       ├── discover.py       # directory, highlights, following, profiles, follow, reactions, comments, reports, found house
+│       ├── moderation.py     # report queue, dismiss/remove resolution
+│       ├── media.py          # post/profile/story photo upload + signed image delivery
 │       ├── public.py         # public roster + invite preview
 │       ├── tree.py           # tree, node detail/edit, children, house settings
 │       ├── verification.py   # narrative invites, vouch queue, promotion, reject
-│       └── feed.py           # home feed, family feed, photos, likes, comments, audit
-├── frontend/                  # React + TypeScript + Vite SPA
-│   ├── src/pages/             # Auth, Home, Tree, Atlas, Family profile
-│   ├── src/components/        # PostCard, MediaGallery (no-crop), Composer, FamilyTree, …
-│   ├── src/lib/               # api client, auth context, types, formatters
+│       ├── feed.py           # home feed, permanent posts, photos, likes, comments, audit
+│       └── stories.py        # house-scoped 24-hour stories list/create/delete
+├── frontend/                  # React + TypeScript + Vite PWA
+│   ├── src/pages/             # Landing, Auth, Forgot/Reset, Invite, Lobby, Welcome, Home,
+│   │                          # Tree, Atlas, FamilyProfile, Profile, Settings, NotFound
+│   ├── src/components/        # Brand, NavBar, PostCard, Composer, StoryTray, StoryComposer,
+│   │                          # StoryViewer, Modal, ReportModal, …
+│   ├── src/lib/               # api, auth, types, format, stories
 │   └── public/                # manifest, service worker, icons
-├── tests/                    # pytest suites
+├── tests/                     # pytest suites
 ├── scripts/generate_icons.py
+├── .github/workflows/ci.yml
 ├── Dockerfile / docker-compose.yml
 ├── requirements.txt / .env.example / README.md
 ```
 
 ### Data & storage highlights
 
-- `FamilyTree` carries public-house identity: home town, founded year, motto, origin story, visibility, cover theme, featured flag.
-- `FamilyNode` carries generation, birth order, seniority, twin metadata, spouse, parents, household manager, notes, birth/death years and life story.
-- `MediaAsset` stores sanitized WebP full + thumbnail files with a `purpose` (`post` = uncropped, aspect-ratio-preserving; `profile` = 1:1 640×640). An asset attaches either to one `FamilyPost` (up to four) or to one `FamilyNode` as its `profile_photo`; old profile files are replaced and cleaned up.
-- `FamilyFollow`, `StoryReaction`, `StoryComment` power the social signals for both private feed posts and public house stories.
-- `InviteToken` stores only token/answer hashes, expiry, usage/revocation and the narrative fields (`invitation_story`, `invited_relationship`).
-- `TreePayload.active_branches` reports every branch that carries at least one family post (`post_count`, `latest_post_at`), driving the glow on the lineage.
-- Existing databases receive additive columns automatically on startup (`_add_missing_columns`); new tables are created by SQLAlchemy. No Alembic dependency is required for this project.
+- `FamilyTree` carries public-house identity: home town, founded year, motto, origin story, visibility (`private`/`public`), cover theme, featured flag.
+- `FamilyNode` carries generation, birth order, seniority, twin metadata, spouse, parents, household manager, notes, birth/death years, life story and profile photo.
+- `User` carries `role`, `status`, `token_version`, `is_platform_admin`, profile fields and an optional claimed node.
+- `PasswordResetToken` stores only a SHA-256 digest with expiry/usage; `PostReport` and `CommentReport` track community reports and resolution notes.
+- `MediaAsset` stores sanitized WebP full + thumbnail files (`post` = uncropped, aspect-ratio-preserving; `story` = uncropped 24-hour story photo; `profile` = 1:1 640×640). Assets attach either to one `FamilyPost` (up to four), one `FamilyNode` as its profile photo, or one `FamilyStory` (one photo, attached once); replaced and expired story files are cleaned up.
+- `FamilyStory` is deliberately separate from permanent posts: `tree_id`, `author_user_id`, optional unique `media_id`, optional 280-character `caption`, `created_at` and `expires_at` (always `created_at + 24 hours`). Queries always require `expires_at > now`; the house keeper or author can delete a story early.
+- `InviteToken` stores only token/answer hashes, expiry, usage/revocation and narrative fields (`invitation_story`, `invited_relationship`).
+- Existing databases receive additive columns automatically on startup (`_add_missing_columns`); new tables are created by SQLAlchemy. No Alembic dependency is required.
 
 ### API map
 
@@ -245,30 +224,41 @@ Family/
 | `POST` | `/api/auth/signup` | Public — create explorer |
 | `POST` | `/api/auth/login`, `/claim`, `/lobby` | Public |
 | `POST` | `/api/auth/lobby-attach` | Explorer — request a place without a new account |
-| `GET` | `/api/auth/me`, `/api/auth/lobby-status` | Authenticated |
+| `POST` | `/api/auth/forgot-password` | Public — generic 202; `dev_reset_url` only in development without SMTP |
+| `POST` | `/api/auth/reset-password` | Public — consume reset token, returns fresh token |
+| `POST` | `/api/auth/change-password` | Authenticated — returns fresh token, invalidates other sessions |
+| `POST` | `/api/auth/logout` | Authenticated — best-effort stateless logout |
+| `GET/PATCH` | `/api/auth/me`, `/api/auth/lobby-status` | Authenticated |
+| `GET` | `/api/discover/highlights` | Public — landing page stats, featured houses, fresh public posts |
+| `GET` | `/api/discover/following` | Active account — houses you follow |
 | `GET` | `/api/discover/families` | Public directory (sort/search/rank) |
-| `GET` | `/api/discover/families/{slug}` + `/tree` | Public house profile / public tree |
+| `GET` | `/api/discover/families/{slug}` + `/tree` | Public house profile / public lineage |
 | `POST` | `/api/discover/families` | Explorer — found a house |
 | `POST` | `/api/discover/families/{slug}/follow` | Active account |
 | `POST` | `/api/discover/posts/{id}/react` | Active account |
 | `GET/POST` | `/api/discover/posts/{id}/comments` | Public read / active account write |
-| `POST` | `/api/media/upload?purpose=post\|profile` | Verified member — no-crop feed or 1:1 profile photo upload |
+| `POST` | `/api/discover/comments/{id}/react` | Active account |
+| `POST` | `/api/discover/posts/{id}/report` + `/comments/{id}/report` | Active account |
+| `GET` | `/api/moderation/reports?status=open\|all` | Platform moderator — `{items, open_count}` |
+| `POST` | `/api/moderation/reports/{kind}/{id}/resolve` | Platform moderator — `{action: "dismiss"\|"remove", note?}` |
+| `POST` | `/api/media/upload?purpose=post\|profile\|story` | Verified member — no-crop post, 1:1 profile or no-crop 24-hour story photo |
 | `GET` | `/api/media/{id}?size&exp&sig` | Signed short-lived photo URL |
-| `GET` | `/api/tree`, `/api/tree/nodes/{id}` | Verified member; includes profile photo URLs and `active_branches` glow data |
-| `PATCH` | `/api/tree/nodes/{id}`, `/api/tree/settings` | Scoped member / admin |
-| `POST` | `/api/tree/nodes/{id}/photo` | Member (own place / unclaimed minor) or admin (any member) — attach a profile photo |
-| `POST` | `/api/tree/nodes/{id}/children` | Member (own household) / admin |
+| `GET` | `/api/tree`, `/api/tree/nodes/{id}` | Verified member; includes profile photos and `active_branches` glow data |
+| `PATCH` | `/api/tree/nodes/{id}`, `/api/tree/settings` | Scoped member / keeper |
+| `POST` | `/api/tree/nodes/{id}/photo`, `/api/tree/photo` | Member (own place) or keeper |
+| `POST/DELETE` | `/api/tree/nodes/{id}/children`, `/api/tree/nodes/{id}` | Member (own household) / keeper |
 | `POST/GET` | `/api/verification/invites` | Verified member |
-| `DELETE` | `/api/verification/invites/{id}` | Creator / admin |
-| `GET` | `/api/verification/requests` | Verified member |
+| `DELETE` | `/api/verification/invites/{id}` | Creator / keeper |
+| `GET` | `/api/verification/requests?status=pending\|all` | Verified member |
 | `POST` | `/api/verification/requests/{id}/vouch` | Verified member |
-| `POST` | `/api/verification/requests/{id}/reject` | Admin |
-| `GET` | `/api/feed/home` | Active account — unified home timeline (family + followed + curated) |
-| `GET/POST` | `/api/feed/posts` | Verified member |
-| `POST` | `/api/feed/posts/{id}/react` | Verified member |
-| `GET/POST` | `/api/feed/posts/{id}/comments` | Verified member |
-| `DELETE` | `/api/feed/posts/{id}` | Author / admin |
-| `GET` | `/api/feed/audit` | Admin |
+| `POST` | `/api/verification/requests/{id}/reject` | Keeper |
+| `GET` | `/api/feed/home` | Active account — unified home timeline |
+| `GET/POST` | `/api/feed/posts` | Verified member — permanent posts (public posts via house archive) |
+| `PATCH/DELETE` | `/api/feed/posts/{id}` | Author / keeper |
+| `POST` | `/api/feed/posts/{id}/react`, `/comments`, `/comments/{id}/react` | Verified member |
+| `GET/POST` | `/api/stories` | House member — active 24-hour stories in the active `X-House` (never public) |
+| `DELETE` | `/api/stories/{id}` | Story author / house keeper |
+| `GET` | `/api/feed/audit` | Keeper |
 | `GET` | `/api/public/tree`, `/api/public/invites/{token}` | Public, limited |
 | `GET` | `/api/health` | Public |
 
@@ -276,41 +266,88 @@ Full OpenAPI docs at `/docs`.
 
 ---
 
+## Configuration notes
+
+- **Account recovery email:** set `EMAIL_BACKEND=smtp`, `SMTP_HOST`, `SMTP_PORT`, optional `SMTP_USERNAME`/`SMTP_PASSWORD`, `SMTP_USE_TLS`/`SMTP_USE_SSL`, plus `EMAIL_FROM` and `PUBLIC_BASE_URL`. In development the default `console` backend logs the message and the API returns a `dev_reset_url` when SMTP is not configured. Reset links are single-use and expire after `PASSWORD_RESET_EXPIRE_MINUTES` (30).
+- **Media URLs:** set `MEDIA_SIGNING_KEY` to a dedicated secret, or leave it empty to derive a key from `JWT_SECRET_KEY`.
+- **Production guard:** the app refuses to start in production with a placeholder JWT secret.
+
+---
+
+## Deploy to Render
+
+`render.yaml` is a production Blueprint that creates:
+
+- `kinfolk-family` — Docker web service on `0.5c-512mb` with a 1 GB persistent media disk mounted at `/var/data`.
+- `kinfolk-db` — Render PostgreSQL on `0.1c-256mb` in the same region.
+- Generated `JWT_SECRET_KEY` / `MEDIA_SIGNING_KEY`, plus a prompted `ADMIN_PASSWORD` (never committed).
+
+### One-click Blueprint flow
+
+1. Push this repository to GitHub.
+2. In the [Render Dashboard](https://dashboard.render.com), choose **New → Blueprint** and connect the repository.
+3. When prompted, enter a strong `ADMIN_PASSWORD` for `moses@kinfolk.app` and approve the resources.
+4. After the first deploy, open `https://kinfolk-family.onrender.com/api/health`; it should report `"status":"ok"` and `"database":"ok"`.
+
+The current Blueprint uses paid plans so photos survive restarts (persistent disk) and the database does not expire after 30 days. For a temporary preview you can switch the web service to `free` and the database to `free` in `render.yaml`, but free web services cannot keep uploads across restarts and free Render Postgres expires after 30 days.
+
+### Production environment
+
+- `PUBLIC_BASE_URL=https://kinfolk-family.onrender.com` and `CORS_ORIGINS=https://kinfolk-family.onrender.com` are set in `render.yaml`; change both if you rename the service or add a custom domain.
+- `EMAIL_BACKEND` defaults to `console`, so password-reset links are written to Render logs and invitation links are copied from the app. To send real recovery email, add `EMAIL_BACKEND=smtp` plus the `SMTP_*` and `EMAIL_FROM` values in the Render dashboard.
+- The app applies additive schema upgrades automatically at startup; back up both Render Postgres and the persistent disk regularly.
+
+### Install as a mobile app (PWA)
+
+Kinfolk is installable directly from the deployed HTTPS link — no app store required:
+
+- **Android (Chrome):** open the link → menu ⋮ → **Install app** (or **Add to Home screen**).
+- **iPhone (Safari):** open the link → **Share** → **Add to Home Screen**.
+
+It launches standalone with the Kinfolk wordmark icon, works with the existing service-worker shell cache, and keeps the 24-hour story viewer and hold-to-pause gestures on touch screens.
+
+---
+
 ## Tests
 
 ```bash
+# Backend (isolated in-memory SQLite + temp upload dir)
 python -m pytest -q
+
+# Frontend
+cd frontend
+npm run typecheck
+npm run build
 ```
 
-The suite uses isolated in-memory SQLite and a temporary upload directory. It covers:
+CI runs the same checks on every push/PR (`.github/workflows/ci.yml`). The backend suite covers:
 
-- Invite claims, single-use invalidation, revocation, expiry, kinship challenges, node-bound claims and **narrative new-place reservations** (including branch-scoped member placement).
-- Pending lobby isolation, two-person vouch approval, branch/admin anchor rules, duplicate and self-vouch rejection, admin decline, explorer lobby attach, lobby/invite collisions and keeper requirements.
-- Photo upload validation (types, explorers denied), no-crop aspect-ratio-preserving feed framing, square 640×640 profile photos, WebP sanitisation, signed URL serving and tamper rejection, post attachment limits, post deletion and file cleanup.
-- Profile photo permissions: members upload their own place, admins upload on a member's behalf, other nodes are refused, and feed photos cannot be attached as profile pictures.
-- Family-post likes, comments, recent-comment previews and counts, plus branch activity glow metadata (`active_branches`).
-- Heritage Atlas directory rankings (legacy, generations, interaction), search, public profile generation breakdown, public story media/likes/comments, follows, reactions, comments, house creation, public tree privacy and house settings publishing/delisting.
-- Seed idempotency with Joseph Edache Family + six public houses and duplicate-name preservation.
-- Tree lineage ordering, twin metadata, seniority, relationship path composition, household child management and claimed-adult edit protection.
+- Invite claims, narrative place reservations, branch-scoped placement, revocation, expiry and kinship challenges; pending lobby isolation, two-person vouch rules, decline and keeper requirements.
+- Public launch behaviour: landing highlights, explorer signup and follow flow, open Atlas, founding a house and keeper checklist data, private-house boundaries, lobby attach and vouch history, report submission and moderation actions, comment/post hiding cascades.
+- Account recovery: forgot-password generic responses, dev reset URL, single-use/expiry enforcement, token invalidation via `token_version`, change-password and logout.
+- Photo upload validation, no-crop framing, square profile photos, WebP sanitisation, signed URL serving and tamper rejection, profile photo permissions and cleanup.
+- Family-post likes, comments, recent-comment previews, counts and `active_branches` glow metadata.
+- 24-hour stories: photo/caption creation, exact 24-hour expiry span, same-house visibility, author/keeper deletion, attached and orphaned media cleanup, validation/ownership, expired-story purge, explorer denial and active-house isolation.
+- Atlas rankings, search, public profiles, public posts, follows, reactions, comments, reports, house creation, public tree privacy and house settings publishing/delisting.
+- Seed idempotency, lineage ordering, twin metadata, seniority, relationship paths and household child management.
 
 ---
 
 ## Security & privacy notes
 
-- **Private by default:** the Joseph Edache Family is seeded private and never appears in the Atlas unless its admin publishes it via House settings.
-- **Explorer boundary:** explorers can only call discovery/social endpoints and media upload is verified-member only; private tree/feed/vouch/audit endpoints return 403.
-- **Photos:** uploads are limited to 10 MB, decoded and re-encoded through Pillow (no SVG/HTML, EXIF stripped), resized to fit while preserving the original aspect ratio (no cropping) — profile photos stay 1:1 640×640 (200×200 thumbnail) — stored with random names under `UPLOAD_DIR`, and served only through HMAC-signed, time-limited URLs.
-- **Web:** security headers, CSP, HSTS in production over HTTPS, CORS allow-list, GZip, credential failure rate-limiter, PBKDF2 passwords/challenge answers, JWT with issuer verification and live role/status lookup.
-- **Audit:** signup, login/failure, invite created/revoked/claimed/challenge-failed, lobby requested/rejected, vouches, promotions, follows, story comments, posts created/deleted/commented, node edits/photos, house founded/settings.
-- **Production guard:** the app refuses to start in production with a placeholder JWT secret.
+- **Private by default:** the Joseph Edache Family is seeded private and never appears in the Atlas unless its keeper publishes it via House settings.
+- **Explorer boundary:** explorers can only call discovery/social endpoints; media upload is verified-member only; private tree/feed/vouch/audit endpoints return 403.
+- **Photos:** uploads are limited to `MEDIA_MAX_UPLOAD_MB` (default 10 MB), decoded and re-encoded through Pillow (no SVG/HTML, EXIF stripped), resized preserving aspect ratio (profile photos 1:1 640×640), stored with random names under `UPLOAD_DIR`, and served only through HMAC-signed, time-limited URLs.
+- **Web:** security headers, CSP, HSTS in production over HTTPS, CORS allow-list, GZip, credential failure and signup/recovery rate limiting, PBKDF2 passwords/challenge answers, JWT with issuer + `ver` claim checks and live role/status lookup.
+- **Audit:** signup, login/failure, password reset/change, invite created/revoked/claimed/challenge-failed, lobby requested/rejected, vouches, promotions, follows, story comments, reports filed/resolved, posts created/deleted/commented, node edits/photos, house founded/settings.
 
 ### Production checklist
 
-1. Generate a strong `JWT_SECRET_KEY` and set a unique `ADMIN_PASSWORD` before first seed.
-2. Run PostgreSQL (`docker compose up --build`); back up both the database and `family_uploads`.
-3. Set `ENVIRONMENT=production`, restrict `CORS_ORIGINS`, terminate TLS at a reverse proxy and keep `UPLOAD_DIR` on persistent storage.
-4. Review `MEDIA_MAX_UPLOAD_MB` and `MEDIA_URL_EXPIRE_MINUTES`; the default signed photo URLs expire after 3 hours.
-5. Rotate the seeded admin password; optionally back the credential limiter with Redis when running multiple workers.
+1. Generate strong `JWT_SECRET_KEY` and `MEDIA_SIGNING_KEY`; set a unique `ADMIN_PASSWORD` before first seed and rotate the seeded password afterwards.
+2. Set `ENVIRONMENT=production`, `PUBLIC_BASE_URL` to your HTTPS origin, and `CORS_ORIGINS` to the same origin.
+3. Configure `EMAIL_BACKEND=smtp` with real SMTP credentials so password resets reach users.
+4. Run PostgreSQL (`docker compose up --build`); back up both the database and `family_uploads`.
+5. Terminate TLS at a reverse proxy, keep `UPLOAD_DIR` on persistent storage, and optionally back the rate limiter with Redis when running multiple workers.
 
 ---
 
@@ -319,9 +356,9 @@ The suite uses isolated in-memory SQLite and a temporary upload directory. It co
 ```
 Email:    moses@kinfolk.app
 Password: Heritage#Moses2024
-Role:     tree_admin (linked to Moses's family node)
+Role:     tree_admin (Joseph Edache Family) + platform moderator
 ```
 
-Explore the public side by selecting **Create** on the auth screen, or click **Explore the Heritage Atlas** to browse the six demonstration houses as a guest.
+Explore the public side by selecting **Create account** on the auth screen, or open **Explore the Heritage Atlas** to browse the six demonstration houses as a guest.
 
-*KinFolk is a private family project. The family names, faces and stories belong to the family.*
+*KinFolk is an open platform for every family. The seeded Joseph Edache Family names, faces and stories belong to that family and stay private.*

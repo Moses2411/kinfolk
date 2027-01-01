@@ -26,11 +26,19 @@ from app.graph import (
     roots,
 )
 from app.media_service import media_read, signed_media_url
+from app.membership import (
+    claimant_for_node,
+    membership_for_tree,
+    node_for_tree,
+    node_is_claimed,
+)
 from app.models import (
     AuditLog,
+    FamilyMembership,
     FamilyNode,
     FamilyPost,
     FamilyTree,
+    FamilyVisibility,
     InviteToken,
     PostVisibility,
     User,
@@ -38,7 +46,7 @@ from app.models import (
     VouchRequest,
     VouchStatus,
 )
-from app.schemas import StoryCommentRead
+from app.schemas import MembershipRead, StoryCommentRead
 from app.schemas import (
     ApprovalSummary,
     AuditLogRead,
@@ -83,21 +91,28 @@ def _tree_photo_urls(tree: FamilyTree) -> tuple[str | None, str | None]:
     return signed_media_url(asset, "full"), signed_media_url(asset, "thumb")
 
 
-def user_photo_url(user: User | None) -> str | None:
-    """Thumbnail profile photo for a user (their claimed node's picture)."""
-    if (
-        user is not None
-        and user.family_node is not None
-        and user.family_node.profile_photo is not None
-    ):
-        return signed_media_url(user.family_node.profile_photo, "thumb")
+def user_photo_url(user: User | None, tree_id: int | None = None) -> str | None:
+    """Thumbnail profile photo for a user's place in the relevant house."""
+    if user is None:
+        return None
+    node = (
+        node_for_tree(user, tree_id)
+        if tree_id is not None
+        else user.family_node
+    )
+    if node is None:
+        node = user.family_node
+    if node is not None and node.profile_photo is not None:
+        return signed_media_url(node.profile_photo, "thumb")
     return None
 
 
-def comment_payload(comment: StoryComment, viewer: User | None) -> StoryCommentRead:
+def comment_payload(
+    comment: StoryComment, viewer: User | None, tree_id: int | None = None
+) -> StoryCommentRead:
     """Shape one comment (with author photo + reaction state) for the API."""
     author = comment.user
-    photo = user_photo_url(author)
+    photo = user_photo_url(author, tree_id)
     reactions = len(comment.reactions)
     reacted = bool(viewer and any(r.user_id == viewer.id for r in comment.reactions))
     return StoryCommentRead(
@@ -130,7 +145,37 @@ def node_brief(node: FamilyNode) -> NodeBrief:
     )
 
 
-def user_profile(user: User) -> UserProfile:
+def user_profile(user: User, db: Session | None = None) -> UserProfile:
+    if db is not None:
+        memberships = list(
+            db.scalars(
+                select(FamilyMembership)
+                .where(FamilyMembership.user_id == user.id)
+                .options(
+                    joinedload(FamilyMembership.tree),
+                    joinedload(FamilyMembership.node),
+                )
+                .order_by(FamilyMembership.joined_at, FamilyMembership.id)
+            ).all()
+        )
+    else:
+        memberships = list(user.memberships)
+    membership_reads: list[MembershipRead] = []
+    for item in memberships:
+        if item.tree is None:
+            continue
+        membership_reads.append(
+            MembershipRead(
+                tree_id=item.tree_id,
+                tree_slug=item.tree.slug,
+                tree_name=item.tree.name,
+                tree_visibility=item.tree.visibility,
+                cover_theme=item.tree.cover_theme,
+                role=item.role,
+                node=node_brief(item.node) if item.node is not None else None,
+                joined_at=item.joined_at,
+            )
+        )
     return UserProfile(
         id=user.id,
         email=user.email,
@@ -140,8 +185,10 @@ def user_profile(user: User) -> UserProfile:
         is_verified=user.is_verified,
         is_admin=user.role == UserRole.TREE_ADMIN,
         is_explorer=user.role == UserRole.EXPLORER,
+        is_platform_admin=bool(getattr(user, "is_platform_admin", False)),
         family_node_id=user.family_node_id,
         node=node_brief(user.family_node) if user.family_node else None,
+        memberships=membership_reads,
         hometown=user.hometown,
         bio=user.bio,
         created_at=user.created_at,
@@ -149,12 +196,12 @@ def user_profile(user: User) -> UserProfile:
 
 
 def _claimed_user(node: FamilyNode) -> User | None:
-    return node.claimed_by_user
+    return claimant_for_node(node)
 
 
 def _node_payload(
     node: FamilyNode,
-    viewer: User,
+    membership: FamilyMembership | None,
     invitable_ids: set[int],
     index: dict[int, FamilyNode],
     relationship: str | None = None,
@@ -186,11 +233,12 @@ def _node_payload(
         photo_thumb_url=photo_thumb_url,
         claimed=claimant is not None,
         member_name=claimant.full_name if claimant else None,
+        is_you=bool(membership is not None and membership.node_id == node.id),
         branch_id=branch.id if branch else None,
         relationship=relationship,
-        can_manage=can_manage_node(viewer, node),
+        can_manage=can_manage_node(membership, node),
         can_invite=claimant is None and node.id in invitable_ids,
-        can_add_child=can_add_child(viewer, node),
+        can_add_child=can_add_child(membership, node),
     )
 
 
@@ -208,14 +256,16 @@ def _public_node_payload(node: FamilyNode) -> PublicNode:
         twin_group=node.twin_group,
         spouse_name=node.spouse_name,
         parent_node_id=node.parent_node_id,
+        birth_year=node.birth_year,
+        death_year=node.death_year,
         photo_url=photo_url,
         photo_thumb_url=photo_thumb_url,
-        claimed=node.claimed_by_user is not None,
+        claimed=node_is_claimed(node),
     )
 
 
 def _stats(nodes: list[FamilyNode]) -> TreeStats:
-    claimed = sum(1 for node in nodes if node.claimed_by_user is not None)
+    claimed = sum(1 for node in nodes if node_is_claimed(node))
     generations = (max((node.generation for node in nodes), default=0) + 1) if nodes else 0
     return TreeStats(
         total_nodes=len(nodes),
@@ -264,13 +314,19 @@ def _story_nodes(db: Session | None, tree_id: int) -> list[StoryNode]:
         return []
     rows = db.execute(
         select(
-            User.family_node_id,
+            FamilyMembership.node_id,
             func.count(FamilyPost.id),
             func.max(FamilyPost.created_at),
         )
-        .join(User, User.id == FamilyPost.author_user_id)
-        .where(FamilyPost.tree_id == tree_id, User.family_node_id.is_not(None))
-        .group_by(User.family_node_id)
+        .join(
+            FamilyPost,
+            FamilyPost.author_user_id == FamilyMembership.user_id,
+        )
+        .where(
+            FamilyMembership.tree_id == tree_id,
+            FamilyPost.tree_id == tree_id,
+        )
+        .group_by(FamilyMembership.node_id)
     ).all()
     cutoff = utcnow() - timedelta(days=STORY_RECENT_DAYS)
     result: list[StoryNode] = []
@@ -288,23 +344,29 @@ def build_tree_payload(
     nodes: list[FamilyNode],
     viewer: User,
     db: Session | None = None,
+    membership: FamilyMembership | None = None,
 ) -> TreePayload:
     index = node_index(nodes)
     photo_url, photo_thumb_url = _tree_photo_urls(tree)
-    viewer_node = viewer.family_node
+    membership = membership or membership_for_tree(viewer, tree.id)
+    viewer_node = index.get(membership.node_id) if membership is not None else None
     relationships = (
         {node.id: kinship.relationship_to(viewer_node, node, nodes) for node in nodes}
         if viewer_node is not None
         else {}
     )
     invitable_ids: set[int]
-    if viewer.role == UserRole.TREE_ADMIN:
+    if membership is not None and membership.role == UserRole.TREE_ADMIN:
         invitable_ids = {node.id for node in nodes}
+    elif membership is not None:
+        invitable_ids = descendant_ids(nodes, membership.node_id)
     else:
-        invitable_ids = descendant_ids(nodes, viewer.family_node_id)
+        invitable_ids = set()
 
     payloads = {
-        node.id: _node_payload(node, viewer, invitable_ids, index, relationships.get(node.id))
+        node.id: _node_payload(
+            node, membership, invitable_ids, index, relationships.get(node.id)
+        )
         for node in nodes
     }
     root_payloads = [payloads[node.id] for node in roots(nodes)]
@@ -354,8 +416,14 @@ def build_tree_payload(
         stats=_stats(nodes),
         active_branches=_branch_activity(db, tree.id, nodes) if db is not None else [],
         story_nodes=_story_nodes(db, tree.id),
-        viewer_is_admin=viewer.role == UserRole.TREE_ADMIN,
-        viewer_can_manage_settings=viewer.role == UserRole.TREE_ADMIN,
+        viewer_node_id=membership.node_id if membership is not None else None,
+        viewer_role=membership.role if membership is not None else None,
+        viewer_is_admin=bool(
+            membership is not None and membership.role == UserRole.TREE_ADMIN
+        ),
+        viewer_can_manage_settings=bool(
+            membership is not None and membership.role == UserRole.TREE_ADMIN
+        ),
     )
 
 
@@ -403,15 +471,31 @@ def build_public_tree_payload(tree: FamilyTree, nodes: list[FamilyNode]) -> Publ
 # ---------------------------------------------------------------------------
 # Posts & audit
 # ---------------------------------------------------------------------------
-def post_payload(post: FamilyPost, viewer: User | None) -> PostRead:
+def post_payload(
+    post: FamilyPost,
+    viewer: User | None,
+    membership: FamilyMembership | None = None,
+) -> PostRead:
+    membership = membership or membership_for_tree(viewer, post.tree_id)
     can_delete = bool(
         viewer
         and (
             post.author_user_id == viewer.id
-            or viewer.role == UserRole.TREE_ADMIN
+            or (
+                membership is not None
+                and membership.tree_id == post.tree_id
+                and membership.role == UserRole.TREE_ADMIN
+            )
         )
     )
-    recent_comments = sorted(post.comments, key=lambda item: item.created_at)[-3:]
+    author_membership = membership_for_tree(post.author, post.tree_id)
+    author_role = (
+        author_membership.role
+        if author_membership is not None
+        else post.author.role
+    )
+    visible_comments = [item for item in post.comments if not item.is_hidden]
+    recent_comments = sorted(visible_comments, key=lambda item: item.created_at)[-3:]
     return PostRead(
         id=post.id,
         title=post.title,
@@ -420,8 +504,8 @@ def post_payload(post: FamilyPost, viewer: User | None) -> PostRead:
         visibility=post.visibility,
         author_id=post.author_user_id,
         author_name=post.author.full_name,
-        author_role=post.author.role,
-        author_photo_url=user_photo_url(post.author),
+        author_role=author_role,
+        author_photo_url=user_photo_url(post.author, post.tree_id),
         branch_node_id=post.branch_node_id,
         branch_name=post.branch_node.full_name if post.branch_node else None,
         media=[media_read(asset) for asset in post.media],
@@ -429,11 +513,14 @@ def post_payload(post: FamilyPost, viewer: User | None) -> PostRead:
         is_mine=bool(viewer and post.author_user_id == viewer.id),
         can_delete=can_delete,
         reactions=len(post.reactions),
-        comments_count=len(post.comments),
+        comments_count=len(visible_comments),
         viewer_reacted=bool(
             viewer and any(reaction.user_id == viewer.id for reaction in post.reactions)
         ),
-        recent_comments=[comment_payload(comment, viewer) for comment in recent_comments],
+        recent_comments=[
+            comment_payload(comment, viewer, post.tree_id)
+            for comment in recent_comments
+        ],
     )
 
 
@@ -466,20 +553,24 @@ def build_node_detail(
     node: FamilyNode,
     nodes: list[FamilyNode],
     viewer: User,
+    membership: FamilyMembership | None = None,
 ) -> NodeDetailResponse:
     index = node_index(nodes)
+    membership = membership or membership_for_tree(viewer, node.tree_id)
     invitable_ids = (
         {item.id for item in nodes}
-        if viewer.role == UserRole.TREE_ADMIN
-        else descendant_ids(nodes, viewer.family_node_id)
+        if membership is not None and membership.role == UserRole.TREE_ADMIN
+        else descendant_ids(nodes, membership.node_id) if membership is not None else set()
     )
-    viewer_node = viewer.family_node
+    viewer_node = index.get(membership.node_id) if membership is not None else None
     relationships = (
         {item.id: kinship.relationship_to(viewer_node, item, nodes) for item in nodes}
         if viewer_node is not None
         else {}
     )
-    payload = _node_payload(node, viewer, invitable_ids, index, relationships.get(node.id))
+    payload = _node_payload(
+        node, membership, invitable_ids, index, relationships.get(node.id)
+    )
     branch = branch_of(node, index)
 
     parents: list[RelativeRef] = []
@@ -589,9 +680,11 @@ def build_node_detail(
         ],
         path=path,
         branch=node_brief(branch) if branch else None,
-        recent_posts=[post_payload(post, viewer) for post in recent_posts],
-        viewer_can_manage=can_manage_node(viewer, node),
-        can_add_child=can_add_child(viewer, node),
+        recent_posts=[
+            post_payload(post, viewer, membership) for post in recent_posts
+        ],
+        viewer_can_manage=can_manage_node(membership, node),
+        can_add_child=can_add_child(membership, node),
     )
 
 
@@ -655,12 +748,13 @@ def public_invite_payload(tree: FamilyTree, invite: InviteToken) -> PublicInvite
     )
 
 
-def _approval_summary(approval) -> ApprovalSummary:  # type: ignore[no-untyped-def]
+def _approval_summary(approval, tree_id: int) -> ApprovalSummary:  # type: ignore[no-untyped-def]
     voter = approval.voucher
+    voter_node = node_for_tree(voter, tree_id)
     return ApprovalSummary(
         id=approval.id,
         voter_name=voter.full_name,
-        voter_node=voter.family_node.full_name if voter.family_node else None,
+        voter_node=voter_node.full_name if voter_node else None,
         note=approval.note,
         created_at=approval.created_at,
     )
@@ -670,11 +764,18 @@ def vouch_request_payload(
     request: VouchRequest, viewer: User, nodes: list[FamilyNode]
 ) -> VouchRequestRead:
     index = node_index(nodes)
+    tree_id = request.tree_id
     has_anchor = False
     for approval in request.approvals:
-        voter_node = approval.voucher.family_node
-        if approval.voucher.role == UserRole.TREE_ADMIN or is_branch_relative(
-            voter_node, request.claimed_node, nodes
+        voter_membership = membership_for_tree(approval.voucher, tree_id)
+        voter_node = (
+            index.get(voter_membership.node_id)
+            if voter_membership is not None
+            else None
+        )
+        if voter_membership is not None and (
+            voter_membership.role == UserRole.TREE_ADMIN
+            or is_branch_relative(voter_node, request.claimed_node, nodes)
         ):
             has_anchor = True
             break
@@ -682,10 +783,15 @@ def vouch_request_payload(
     viewer_has_vouched = any(
         approval.voucher_user_id == viewer.id for approval in request.approvals
     )
+    viewer_membership = membership_for_tree(viewer, tree_id)
     claimant_node = None
     claimant = request.claimant
-    if claimant.family_node_id and claimant.family_node_id in index:
-        claimant_node = node_brief(index[claimant.family_node_id])
+    claimant_membership = membership_for_tree(claimant, tree_id)
+    if (
+        claimant_membership is not None
+        and claimant_membership.node_id in index
+    ):
+        claimant_node = node_brief(index[claimant_membership.node_id])
 
     return VouchRequestRead(
         id=request.id,
@@ -698,14 +804,16 @@ def vouch_request_payload(
         status=request.status,
         approvals_required=2,
         approvals_count=len(request.approvals),
-        approvals=[_approval_summary(approval) for approval in request.approvals],
+        approvals=[
+            _approval_summary(approval, tree_id) for approval in request.approvals
+        ],
         has_anchor_vouch=has_anchor,
         viewer_has_vouched=viewer_has_vouched,
         can_vouch=(
             request.status == VouchStatus.PENDING
             and claimant.id != viewer.id
             and not viewer_has_vouched
-            and viewer.family_node_id is not None
+            and viewer_membership is not None
         ),
         created_at=request.created_at,
         decided_at=request.decided_at,
@@ -715,16 +823,18 @@ def vouch_request_payload(
 def lobby_status_payload(
     user: User, request: VouchRequest | None
 ) -> LobbyStatusResponse:
-    if user.status.value == "active":
-        return LobbyStatusResponse(
-            status="active",
-            message="Your place in the family is confirmed. Welcome home.",
-        )
     if user.status.value == "rejected":
         return LobbyStatusResponse(
             status="rejected",
             message="Your request was not approved by the family gatekeepers.",
         )
+    # An active member of one house can have a pending join request for another.
+    if request is None or request.status != VouchStatus.PENDING:
+        if user.status.value == "active":
+            return LobbyStatusResponse(
+                status="active",
+                message="Your place in the family is confirmed. Welcome home.",
+            )
     if request is None:
         return LobbyStatusResponse(
             status="none",
@@ -735,6 +845,7 @@ def lobby_status_payload(
     message = (
         "Your request has been approved. Welcome to the family."
         if request.status == VouchStatus.APPROVED
+        and user.status.value == "active"
         else (
             f"Waiting for {remaining} family vouch{'es' if remaining != 1 else ''}. "
             "A relative and a gatekeeper review every applicant."
@@ -749,7 +860,9 @@ def lobby_status_payload(
         submitted_at=request.created_at,
         approvals_required=2,
         approvals_count=len(approvals),
-        approvals=[_approval_summary(approval) for approval in approvals],
+        approvals=[
+            _approval_summary(approval, request.tree_id) for approval in approvals
+        ],
         message=message,
     )
 

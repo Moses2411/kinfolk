@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Avatar } from "../components/Avatar";
 import { Composer } from "../components/Composer";
@@ -19,13 +19,6 @@ import type {
   PostRead,
   TreePayload,
 } from "../lib/types";
-
-function greetingForNow(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 18) return "Good afternoon";
-  return "Good evening";
-}
 
 export function HomePage() {
   const { user, activeHouse } = useAuth();
@@ -73,7 +66,7 @@ export function HomePage() {
       setPosts(res.items);
       setCursor(res.next_cursor);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load your home feed.");
+      setError(err instanceof Error ? err.message : "Couldn’t load your feed.");
     } finally {
       setLoading(false);
     }
@@ -118,7 +111,7 @@ export function HomePage() {
       });
       setCursor(res.next_cursor);
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not load more posts.", "error");
+      push(err instanceof Error ? err.message : "Couldn’t load more posts.", "error");
     } finally {
       setLoadingMore(false);
     }
@@ -149,7 +142,6 @@ export function HomePage() {
 
   function handleFollowChange(slug: string, following: boolean) {
     if (following) {
-      // Posts already on screen from this house are now followed posts.
       setPosts((prev) =>
         prev.map((post) =>
           post.tree_slug === slug
@@ -164,8 +156,6 @@ export function HomePage() {
       loadSuggestions();
       return;
     }
-    // Unfollowing changes which posts belong in the feed; reload the first
-    // page so the curated backfill and suggestions reflect the server truth.
     loadSuggestions();
     loadInitial();
   }
@@ -183,44 +173,20 @@ export function HomePage() {
             : item
         )
       );
-      push(
-        res.following
-          ? `You’re now following ${card.name}. Their public posts will appear in your feed.`
-          : `You unfollowed ${card.name}.`
-      );
+      push(res.following ? `Following ${card.name}.` : `Unfollowed ${card.name}.`);
       loadInitial();
     } catch (err) {
       push(err instanceof Error ? err.message : "Could not update follow.", "error");
     }
   }
 
-  const firstName = user?.full_name.split(" ")[0] ?? "friend";
-  const greeting = useMemo(greetingForNow, []);
+  const firstName = user?.full_name.split(" ")[0] ?? "there";
   const crest = tree ? houseCrest(tree.name) : "";
 
   return (
     <div className="shell home">
       <div className="home-layout">
         <div className="feed">
-          <header className="feed-head">
-            <div>
-              <p className="eyebrow">{isMember && tree ? tree.name : "Your home"}</p>
-              <h1>{greeting}, {firstName}</h1>
-              <p className="muted">
-                {isMember
-                  ? memberships.length > 1
-                    ? "Posts from all your family houses and the houses you follow."
-                    : "The latest posts from your family house and the houses you follow."
-                  : "Public posts from the family houses you follow, gathered in one quiet place."}
-              </p>
-            </div>
-            {isMember && tree && (
-              <button type="button" className="btn btn--primary" onClick={() => setComposing(true)}>
-                <PlusIcon size={16} /> Share a post
-              </button>
-            )}
-          </header>
-
           {isMember && tree && <StoryTray tree={tree} />}
 
           {isMember && tree ? (
@@ -232,50 +198,54 @@ export function HomePage() {
                   user!.node?.photo_thumb_url
                 }
               />
-              <span className="composer-trigger__text">
-                Post a memory, milestone, or update you want to keep…
+              <span className="composer-trigger__text">What’s on your mind, {firstName}?</span>
+              <span className="btn btn--primary btn--sm" aria-hidden="true">
+                Post
               </span>
-              <span className="btn btn--primary btn--sm" aria-hidden="true">Post</span>
             </button>
           ) : (
             <section className="home-banner">
               <div className="home-banner__copy">
-                <p className="eyebrow"><SparkIcon size={14} /> Your family, gathered</p>
-                <h2>Found a house for your family</h2>
+                <h2>Find your family</h2>
                 <p className="muted small">
-                  Start with yourself, then invite relatives when you’re ready. Your tree stays
-                  private until you choose to open it to the Atlas.
+                  Follow family houses or start one of your own.
                 </p>
               </div>
               <div className="home-banner__actions">
                 <button type="button" className="btn btn--primary" onClick={() => setFounding(true)}>
-                  <PlusIcon size={16} /> Found a house
+                  <PlusIcon size={16} /> Start a family house
                 </button>
-                <Link to="/atlas" className="btn btn--ghost">Explore Atlas</Link>
+                <Link to="/atlas" className="btn btn--ghost">
+                  Explore
+                </Link>
               </div>
             </section>
           )}
 
           {loading ? (
-            <div className="stack" aria-label="Loading your feed">
-              <div className="skeleton" style={{ height: 150, borderRadius: 18 }} />
-              <div className="skeleton" style={{ height: 300, borderRadius: 18 }} />
-              <div className="skeleton" style={{ height: 280, borderRadius: 18 }} />
+            <div className="stack" aria-label="Loading feed">
+              <div className="skeleton" style={{ height: 140, borderRadius: 12 }} />
+              <div className="skeleton" style={{ height: 320, borderRadius: 12 }} />
+              <div className="skeleton" style={{ height: 280, borderRadius: 12 }} />
             </div>
           ) : error ? (
             <div className="state-card state-card--error" role="alert">
-              <h3>We couldn’t gather your posts.</h3>
+              <h3>Couldn’t load your feed</h3>
               <p className="muted">{error}</p>
-              <button type="button" className="btn btn--primary" onClick={loadInitial}>Try again</button>
+              <button type="button" className="btn btn--primary" onClick={loadInitial}>
+                Try again
+              </button>
             </div>
           ) : posts.length === 0 ? (
             <div className="state-card">
-              <span className="state-card__icon"><SparkIcon size={26} /></span>
-              <h3>{isMember ? "Your family feed is quiet for now." : "Your feed is waiting for its first post."}</h3>
+              <span className="state-card__icon">
+                <SparkIcon size={24} />
+              </span>
+              <h3>{isMember ? "No posts yet" : "Your feed is empty"}</h3>
               <p className="muted">
                 {isMember
-                  ? "Share the first post — a memory, milestone or photograph — and your family will see it here."
-                  : "Follow a family house and their public posts will gather here. You can also found a house of your own whenever you’re ready."}
+                  ? "Share the first post with your family."
+                  : "Follow a family house to see their public posts here."}
               </p>
               <div className="state-card__actions">
                 {isMember ? (
@@ -283,11 +253,13 @@ export function HomePage() {
                     Share a post
                   </button>
                 ) : (
-                  <Link to="/atlas" className="btn btn--primary">Find houses to follow</Link>
+                  <Link to="/atlas" className="btn btn--primary">
+                    Find families
+                  </Link>
                 )}
                 {!isMember && (
                   <button type="button" className="btn btn--ghost" onClick={() => setFounding(true)}>
-                    Found your own house
+                    Start a family house
                   </button>
                 )}
               </div>
@@ -310,7 +282,7 @@ export function HomePage() {
                   onClick={loadMore}
                   disabled={loadingMore}
                 >
-                  {loadingMore ? "Loading…" : "Load more posts"}
+                  {loadingMore ? "Loading…" : "Load more"}
                 </button>
               )}
             </>
@@ -324,60 +296,62 @@ export function HomePage() {
                 <div className={`house-mini__cover cover-${tree.cover_theme}`}>
                   {tree.photo_thumb_url ? <img src={tree.photo_thumb_url} alt="" /> : <span>{crest}</span>}
                 </div>
-                <p className="eyebrow">
-                  {memberships.length > 1 ? "Active family house" : "Your family house"}
-                </p>
                 <h3>{tree.name}</h3>
                 <p className="small muted">
-                  {tree.hometown || "Hometown not told yet"}
-                  {tree.founded_year ? ` · est. ${tree.founded_year}` : ""}
+                  {tree.hometown || "Family house"}
+                  {tree.founded_year ? ` · Est. ${tree.founded_year}` : ""}
                 </p>
                 <div className="house-mini__stats">
-                  <span><b>{tree.stats.generations}</b> generations</span>
-                  <span><b>{tree.stats.total_nodes}</b> lives</span>
-                  <span><b>{tree.stats.claimed_nodes}</b> claimed</span>
+                  <span>
+                    <b>{tree.stats.generations}</b> generations
+                  </span>
+                  <span>
+                    <b>{tree.stats.total_nodes}</b> people
+                  </span>
+                  <span>
+                    <b>{tree.stats.branches}</b> branches
+                  </span>
                 </div>
                 <div className="house-mini__actions">
-                  <Link to="/tree" className="btn btn--primary btn--sm">Open lineage</Link>
+                  <Link to="/tree" className="btn btn--primary btn--sm">
+                    Open tree
+                  </Link>
                   <button type="button" className="btn btn--ghost btn--sm" onClick={() => setShowInvite(true)}>
-                    Invite family
+                    Invite
                   </button>
                 </div>
                 {memberships.length > 1 && (
                   <Link to="/profile" className="link small house-mini__all">
-                    All your houses ({memberships.length})
+                    All houses ({memberships.length})
                   </Link>
                 )}
               </section>
 
               <section className="side-card">
-                <h3>Good to know</h3>
+                <h3>Shortcuts</h3>
                 <ul className="side-links">
                   <li>
                     <Link to="/lobby">
-                      <span className="side-links__icon"><ShieldIcon size={17} /></span>
-                      <span>
-                        <b>Vouch queue</b>
-                        <small>Welcome relatives waiting at the door</small>
+                      <span className="side-links__icon">
+                        <ShieldIcon size={17} />
                       </span>
+                      <b>Requests</b>
                     </Link>
                   </li>
                   <li>
                     <Link to="/atlas">
-                      <span className="side-links__icon"><AtlasIcon size={17} /></span>
-                      <span>
-                        <b>Heritage Atlas</b>
-                        <small>Discover other family houses</small>
+                      <span className="side-links__icon">
+                        <AtlasIcon size={17} />
                       </span>
+                      <b>Explore families</b>
                     </Link>
                   </li>
                   <li>
                     <Link to="/profile">
-                      <span className="side-links__icon"><UserIcon size={17} /></span>
-                      <span>
-                        <b>Your profile</b>
-                        <small>Your posts and the houses you follow</small>
+                      <span className="side-links__icon">
+                        <UserIcon size={17} />
                       </span>
+                      <b>Your profile</b>
                     </Link>
                   </li>
                 </ul>
@@ -387,13 +361,15 @@ export function HomePage() {
             <>
               <section className="side-card">
                 <div className="side-card__head">
-                  <h3>Houses to follow</h3>
-                  <Link to="/atlas" className="link small">See all</Link>
+                  <h3>Suggested families</h3>
+                  <Link to="/atlas" className="link small">
+                    See all
+                  </Link>
                 </div>
                 {suggestionsLoading ? (
                   <div className="stack">
-                    <div className="skeleton" style={{ height: 84, borderRadius: 14 }} />
-                    <div className="skeleton" style={{ height: 84, borderRadius: 14 }} />
+                    <div className="skeleton" style={{ height: 84, borderRadius: 10 }} />
+                    <div className="skeleton" style={{ height: 84, borderRadius: 10 }} />
                   </div>
                 ) : suggestions.length > 0 ? (
                   <div className="stack stack--tight">
@@ -402,19 +378,14 @@ export function HomePage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="small muted">
-                    You’re following every house in the Atlas for now — new families join all the time.
-                  </p>
+                  <p className="small muted">No suggestions right now.</p>
                 )}
               </section>
               <section className="side-card side-card--cta">
-                <span className="side-card__icon"><SparkIcon size={22} /></span>
-                <h3>Have a tree to bring home?</h3>
-                <p className="small muted">
-                  Found your own family house and invite relatives whenever you’re ready.
-                </p>
+                <h3>Start a family house</h3>
+                <p className="small muted">Bring your family together on Kinfolk.</p>
                 <button type="button" className="btn btn--primary btn--sm btn--block" onClick={() => setFounding(true)}>
-                  Found a house
+                  Get started
                 </button>
               </section>
             </>

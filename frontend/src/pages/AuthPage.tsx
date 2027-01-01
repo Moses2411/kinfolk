@@ -80,12 +80,8 @@ export function AuthPage() {
   }
 
   return (
-    <AuthLayout
-      asideTitle="Every family has a story. Bring yours home."
-      asideLede="Found a family house, invite the people who share your name, and keep the photographs and memories that matter — private by default, open to the world only when you choose."
-      marks={["Private family houses", "Two-person vouch", "Heritage Atlas"]}
-    >
-      <div className="tabs" role="tablist" aria-label="Account">
+    <AuthLayout>
+      <div className="tabs auth-tabs" role="tablist" aria-label="Account">
         <button
           type="button"
           role="tab"
@@ -113,11 +109,13 @@ export function AuthPage() {
       )}
 
       {tab === "login" ? (
-        <form onSubmit={handleLogin} className="stack" noValidate>
-          <h1 className="auth__title">Welcome back</h1>
-          <p className="auth__sub">Sign in to your family house and pick up where you left off.</p>
+        <form onSubmit={handleLogin} className="stack auth-form" noValidate>
+          <div>
+            <h1 className="auth__title">Sign in</h1>
+            <p className="auth__sub">Welcome back to Kinfolk.</p>
+          </div>
           <div className="field">
-            <label htmlFor="login-email">Email address</label>
+            <label htmlFor="login-email">Email</label>
             <input
               id="login-email"
               className="input"
@@ -138,7 +136,7 @@ export function AuthPage() {
             placeholder="Your password"
           />
           <div className="auth__row">
-            <span className="small muted">Trouble signing in?</span>
+            <span />
             <Link
               to={`/forgot-password${loginForm.email ? `?email=${encodeURIComponent(loginForm.email)}` : ""}`}
               className="link"
@@ -150,18 +148,18 @@ export function AuthPage() {
             {busy ? "Signing in…" : "Sign in"}
           </button>
           <p className="auth__switch">
-            New to KinFolk?{" "}
+            New to Kinfolk?{" "}
             <button type="button" className="link" onClick={() => switchTab("signup")}>
-              Create your free account
+              Create an account
             </button>
           </p>
         </form>
       ) : (
-        <form onSubmit={handleSignup} className="stack" noValidate>
-          <h1 className="auth__title">Begin your family story</h1>
-          <p className="auth__sub">
-            Create a free account to explore the Atlas, follow family houses, or found one of your own.
-          </p>
+        <form onSubmit={handleSignup} className="stack auth-form" noValidate>
+          <div>
+            <h1 className="auth__title">Create account</h1>
+            <p className="auth__sub">Join your family on Kinfolk.</p>
+          </div>
           <div className="field">
             <label htmlFor="signup-name">Full name</label>
             <input
@@ -176,7 +174,7 @@ export function AuthPage() {
             />
           </div>
           <div className="field">
-            <label htmlFor="signup-email">Email address</label>
+            <label htmlFor="signup-email">Email</label>
             <input
               id="signup-email"
               className="input"
@@ -194,7 +192,7 @@ export function AuthPage() {
             onChange={(value) => setSignupForm((f) => ({ ...f, password: value }))}
             autoComplete="new-password"
             placeholder="At least 8 characters"
-            hint="At least 8 characters, with at least one letter and one number."
+            hint="At least 8 characters, with a letter and a number."
             minLength={8}
             required
           />
@@ -212,16 +210,13 @@ export function AuthPage() {
             />
           </div>
           <button type="submit" className="btn btn--primary btn--block" disabled={busy}>
-            {busy ? "Creating your account…" : "Create my account"}
+            {busy ? "Creating account…" : "Create account"}
           </button>
           <p className="auth__switch">
             Already have an account?{" "}
             <button type="button" className="link" onClick={() => switchTab("login")}>
               Sign in
             </button>
-          </p>
-          <p className="auth__legal small muted">
-            By creating an account you agree to keep KinFolk a kind place for every family.
           </p>
         </form>
       )}

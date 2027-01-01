@@ -4,15 +4,7 @@ import { FamilyTree } from "../components/FamilyTree";
 import { InviteModal } from "../components/InviteModal";
 import { NodeDrawer } from "../components/NodeDrawer";
 import { useToast } from "../components/Toast";
-import {
-  ArrowRightIcon,
-  CheckIcon,
-  LockIcon,
-  PlusIcon,
-  SettingsIcon,
-  ShieldIcon,
-  SparkIcon,
-} from "../components/icons";
+import { CheckIcon, LockIcon, PlusIcon, SettingsIcon, ShieldIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { MediaRead, TreePayload } from "../lib/types";
@@ -99,16 +91,14 @@ export function TreePage() {
     return (
       <div className="shell">
         <div className="state-card state-card--wide">
-          <span className="state-card__icon"><LockIcon size={28} /></span>
-          <p className="eyebrow">The lineage</p>
-          <h1>The lineage is for family</h1>
+          <span className="state-card__icon"><LockIcon size={24} /></span>
+          <h1>Family tree</h1>
           <p className="muted">
-            Only verified members of a house can open its living constellation. Explore the public
-            Atlas to find a family house — or found your own.
+            Only members can open a family tree. Explore public houses or start your own.
           </p>
           <div className="state-card__actions">
-            <Link to="/atlas" className="btn btn--primary">Explore the public Atlas</Link>
-            <Link to="/" className="btn btn--ghost">Go to Home</Link>
+            <Link to="/atlas" className="btn btn--primary">Explore families</Link>
+            <Link to="/" className="btn btn--ghost">Home</Link>
           </div>
         </div>
       </div>
@@ -118,9 +108,9 @@ export function TreePage() {
   if (loading) {
     return (
       <div className="shell">
-        <div className="skeleton" style={{ height: 110, borderRadius: 20, marginBottom: 18 }} />
-        <div className="skeleton" style={{ height: 150, borderRadius: 18, marginBottom: 18 }} />
-        <div className="skeleton" style={{ height: 420, borderRadius: 18 }} />
+        <div className="skeleton" style={{ height: 110, borderRadius: 12, marginBottom: 16 }} />
+        <div className="skeleton" style={{ height: 150, borderRadius: 12, marginBottom: 16 }} />
+        <div className="skeleton" style={{ height: 420, borderRadius: 12 }} />
       </div>
     );
   }
@@ -129,78 +119,71 @@ export function TreePage() {
     return (
       <div className="shell">
         <div className="state-card state-card--error" role="alert">
-          <span className="state-card__icon"><LockIcon size={28} /></span>
-          <h3>We couldn’t open the tree</h3>
-          <p className="muted">{error || "Please try again in a moment."}</p>
+          <span className="state-card__icon"><LockIcon size={24} /></span>
+          <h3>Couldn’t open the tree</h3>
+          <p className="muted">{error || "Please try again."}</p>
           <button type="button" className="btn btn--primary" onClick={() => load()}>Try again</button>
         </div>
       </div>
     );
   }
 
-  const longest = tree.branches.reduce(
-    (best, branch) => (branch.children.length > best.children.length ? branch : best),
-    tree.branches[0]
-  );
-  const twinPairs = Object.entries(tree.twin_groups).filter(([, ids]) => ids.length > 1);
   const viewerNode =
     tree.nodes.find((node) => node.is_you) ??
     tree.nodes.find((node) => node.id === tree.viewer_node_id);
   const genLabel =
     viewerNode?.generation === 0
-      ? "the root of it all"
-      : viewerNode?.generation === 1
-        ? "a first branch, one step from the roots"
-        : viewerNode?.generation === 2
-          ? "the rising generation, two steps from the roots"
-          : "part of the rising generation";
+      ? "Root"
+      : viewerNode?.generation != null
+        ? `Generation ${viewerNode.generation}`
+        : null;
 
   const checklist = [
     {
       key: "story",
-      title: "Tell your house’s story",
-      body: "Add a motto, hometown or origin story so relatives recognise home.",
+      title: "Add your house story",
+      body: "Add a motto, hometown or origin story.",
       done: !!(tree.motto || tree.origin_story || tree.description),
       actionLabel: "Edit house settings",
       action: (
         <Link to="/settings?tab=house" className="btn btn--ghost btn--sm">
-          {tree.motto || tree.origin_story || tree.description ? "Edit settings" : "Add your story"}
+          {tree.motto || tree.origin_story || tree.description ? "Edit" : "Add story"}
         </Link>
       ),
     },
     {
       key: "invite",
-      title: "Invite your first relatives",
-      body: "Prepare their place on the tree and send a personal one-tap link.",
+      title: "Invite relatives",
+      body: "Create a place on the tree and send a link.",
       done: progress.invites > 0 || tree.stats.claimed_nodes > 1,
       actionLabel: "Invite family",
       action: (
         <button type="button" className="btn btn--ghost btn--sm" onClick={() => setShowInvite(true)}>
-          Invite family
+          Invite
         </button>
       ),
     },
     {
       key: "post",
-      title: "Share your first post",
-      body: "A photograph, a milestone, a memory — start your family’s permanent archive.",
+      title: "Share a post",
+      body: "Start the family archive.",
       done: progress.myPosts > 0,
       actionLabel: "Share a post",
       action: (
         <Link to="/" className="btn btn--ghost btn--sm">
-          Share a post
+          New post
         </Link>
       ),
     },
     {
       key: "atlas",
-      title: "Choose how the world sees your house",
-      body: "Stay private for family only, or open a public page in the Heritage Atlas.",
+      title: "Set house visibility",
+      body: "Keep it private or show it on the Atlas.",
       done: tree.visibility === "public",
       actionLabel: "House visibility",
       action: (
         <Link to="/settings?tab=house" className="btn btn--ghost btn--sm">
-          {tree.visibility === "public" ? "Public page settings" : "Open to the Atlas"}
+          {tree.visibility === "public" ? "Public settings" : "Open to Atlas"}
         </Link>
       ),
     },
@@ -212,13 +195,10 @@ export function TreePage() {
     <div className="shell tree-page">
       {welcome && (
         <div className="notice notice--gold welcome-banner">
-          <span className="notice__icon"><SparkIcon size={20} /></span>
+          <span className="notice__icon"><PlusIcon size={19} /></span>
           <div>
-            <b>Welcome, keeper. Your family house is ready.</b>
-            <p className="small muted">
-              Here is a short checklist to bring your family home — start with the story, then
-              invite the relatives who hold the rest.
-            </p>
+            <b>Welcome! Your house is ready.</b>
+            <p className="small muted">Start with your story, then invite relatives.</p>
           </div>
           <button
             type="button"
@@ -236,12 +216,12 @@ export function TreePage() {
           <span className="notice__icon"><ShieldIcon size={20} /></span>
           <div>
             <b>
-              {progress.pendingVouches} {progress.pendingVouches === 1 ? "relative is" : "relatives are"} waiting in the lobby.
+              {progress.pendingVouches} {progress.pendingVouches === 1 ? "relative is" : "relatives are"} waiting for a vouch.
             </b>
-            <p className="small muted">Two members need to vouch for each newcomer before the doors open.</p>
+            <p className="small muted">Two members must approve each request.</p>
           </div>
           <Link to="/lobby" className="btn btn--primary btn--sm">
-            Open vouch queue <ArrowRightIcon size={15} />
+            View requests
           </Link>
         </div>
       )}
@@ -279,71 +259,55 @@ export function TreePage() {
             />
           </div>
           <div>
-            <p className="eyebrow">
-              <span className="dot" /> The constellation of your family
-            </p>
+            <p className="eyebrow">Family tree</p>
             <h1>{tree.name}</h1>
             {tree.motto && <p className="lineage-hero__motto">“{tree.motto}”</p>}
-            <p className="lineage-hero__lede">
-              {tree.stats.generations} generations, {tree.stats.total_nodes} lives, {tree.stats.branches} branches — and every one of them is part of your story.
-            </p>
+            {viewerNode && (
+              <p className="small muted tree-head__you">
+                You: <b>{viewerNode.full_name}</b>{genLabel ? ` · ${genLabel}` : ""}
+              </p>
+            )}
           </div>
         </div>
 
-        {viewerNode && (
-          <div className="lineage-hero__you">
-            <SparkIcon size={15} />
-            <span>You are <b>{viewerNode.full_name}</b> — {genLabel}.</span>
-          </div>
-        )}
-
         <div className="lineage-hero__stats">
           <span className="lineage-stat"><b>{tree.stats.generations}</b> generations</span>
-          <span className="lineage-stat"><b>{tree.stats.total_nodes}</b> lives</span>
+          <span className="lineage-stat"><b>{tree.stats.total_nodes}</b> people</span>
           <span className="lineage-stat"><b>{tree.stats.branches}</b> branches</span>
-          {twinPairs.length > 0 && <span className="lineage-stat">a twin bond</span>}
-          {longest && <span className="lineage-stat">{longest.node.full_name}’s branch runs deepest</span>}
           {tree.stats.unclaimed_nodes > 0 && (
-            <span className="lineage-stat lineage-stat--accent">{tree.stats.unclaimed_nodes} places waiting for a relative</span>
+            <span className="lineage-stat lineage-stat--accent">{tree.stats.unclaimed_nodes} open places</span>
           )}
         </div>
 
         <div className="tree-head__actions">
           <button type="button" className="btn btn--primary" onClick={() => setShowInvite(true)}>
-            <PlusIcon size={16} /> Invite family members
+            <PlusIcon size={16} /> Invite family
           </button>
           <Link to="/lobby" className="btn btn--ghost">
-            <ShieldIcon size={16} /> Vouch queue
+            <ShieldIcon size={16} /> Requests
             {progress.pendingVouches > 0 && <span className="badge badge--danger">{progress.pendingVouches}</span>}
           </Link>
           {tree.viewer_is_admin && (
             <Link to="/settings?tab=house" className="btn btn--ghost">
-              <SettingsIcon size={16} /> House settings
+              <SettingsIcon size={16} /> Settings
             </Link>
           )}
           {tree.visibility === "public" && (
             <Link to={`/families/${tree.slug}`} className="btn btn--ghost">
-              View public page <ArrowRightIcon size={15} />
+              Public page
             </Link>
           )}
         </div>
-        {tree.stats.unclaimed_nodes > 0 && (
-          <p className="muted small tree-head__hint">
-            {tree.stats.unclaimed_nodes} place{tree.stats.unclaimed_nodes === 1 ? "" : "s"} on the tree still waiting to be claimed — bring someone home.
-          </p>
-        )}
       </div>
 
       {tree.viewer_is_admin && (
         <section className={`card checklist ${allDone ? "checklist--complete" : ""}`}>
           <div className="checklist__head">
             <div>
-              <p className="eyebrow"><SparkIcon size={14} /> Keeper checklist</p>
-              <h2>{allDone ? "Your house is thriving." : "Bring your family home, one step at a time."}</h2>
+              <p className="eyebrow">Keeper checklist</p>
+              <h2>{allDone ? "House setup complete" : "Set up your house"}</h2>
               <p className="small muted">
-                {allDone
-                  ? "Every step is done. Keep inviting relatives, sharing posts and welcoming newcomers at the door."
-                  : `${doneCount} of ${checklist.length} steps complete — you can pick this up whenever you like.`}
+                {allDone ? "Everything is set." : `${doneCount} of ${checklist.length} steps done.`}
               </p>
             </div>
             <div className="checklist__progress" aria-label={`${doneCount} of ${checklist.length} steps complete`}>

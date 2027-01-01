@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Wordmark } from "./components/Brand";
 import { NavBar } from "./components/NavBar";
-import { SiteFooter } from "./components/SiteFooter";
 import { ToastProvider } from "./components/Toast";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { AtlasPage } from "./pages/AtlasPage";
@@ -24,7 +23,7 @@ function Boot() {
   return (
     <div className="boot" role="status" aria-live="polite">
       <Wordmark className="boot__brand" />
-      <p>Gathering the branches…</p>
+      <p>Loading…</p>
     </div>
   );
 }
@@ -36,7 +35,6 @@ function Shell({ children }: { children: ReactNode }) {
       <main id="main" className="site-main">
         {children}
       </main>
-      <SiteFooter />
     </>
   );
 }

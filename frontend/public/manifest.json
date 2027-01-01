@@ -1,15 +1,15 @@
 {
-  "name": "KinFolk — The living constellation of your family",
-  "short_name": "KinFolk",
-  "description": "Keep every name, tell every story and connect every generation. Private family houses, a kinship-verified tree and the open Heritage Atlas.",
+  "name": "Kinfolk — Your family, one place to share.",
+  "short_name": "Kinfolk",
+  "description": "Share family photos, 24-hour stories and milestones privately — or explore public family histories.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#f6f2ea",
-  "theme_color": "#0f3026",
+  "background_color": "#f0f2f5",
+  "theme_color": "#ffffff",
   "lang": "en",
   "dir": "ltr",
   "categories": ["lifestyle", "social", "education"],
@@ -21,7 +21,7 @@
   ],
   "shortcuts": [
     { "name": "Home", "short_name": "Home", "url": "/", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Heritage Atlas", "short_name": "Atlas", "url": "/atlas", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "The Lineage", "short_name": "Lineage", "url": "/tree", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Explore", "short_name": "Explore", "url": "/atlas", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Family tree", "short_name": "Tree", "url": "/tree", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

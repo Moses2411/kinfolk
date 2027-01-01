@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ConstellationBackdrop } from "../components/Brand";
 import { FoundHouseModal } from "../components/FoundHouseModal";
 import { HouseCard } from "../components/HouseCard";
 import { useToast } from "../components/Toast";
-import { ArrowRightIcon, PlusIcon, SearchIcon, ShieldIcon, SparkIcon } from "../components/icons";
+import { PlusIcon, SearchIcon, ShieldIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { DirectoryFamilyCard, FamilyDirectoryResponse } from "../lib/types";
 
 const SORTS = [
-  { value: "legacy", label: "Legacy" },
-  { value: "generations", label: "Longest lineage" },
-  { value: "lives", label: "Most lives" },
-  { value: "interaction", label: "Most interaction" },
+  { value: "legacy", label: "Top" },
+  { value: "generations", label: "Generations" },
+  { value: "lives", label: "Most people" },
+  { value: "interaction", label: "Most active" },
   { value: "newest", label: "Newest" },
 ];
 
@@ -54,8 +53,8 @@ export function AtlasPage() {
         setTotal(res.total);
         setOffset(nextOffset + res.items.length);
       } catch (err) {
-        if (reset) setError(err instanceof Error ? err.message : "The Atlas could not be reached.");
-        else push(err instanceof Error ? err.message : "Could not load more houses.", "error");
+        if (reset) setError(err instanceof Error ? err.message : "Couldn’t load families.");
+        else push(err instanceof Error ? err.message : "Couldn’t load more families.", "error");
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -74,7 +73,7 @@ export function AtlasPage() {
       return;
     }
     if (user.status === "pending_vouch") {
-      push("You can follow houses once your family vouches for you.");
+      push("You can follow houses once you’re vouched in.");
       navigate("/lobby");
       return;
     }
@@ -91,9 +90,9 @@ export function AtlasPage() {
             : item
         )
       );
-      if (res.following) push(`You’re now following ${card.name}.`);
+      push(res.following ? `Following ${card.name}.` : `Unfollowed ${card.name}.`);
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not update follow.", "error");
+      push(err instanceof Error ? err.message : "Couldn’t update follow.", "error");
     }
   }
 
@@ -102,62 +101,41 @@ export function AtlasPage() {
   const hasHouse = (user?.memberships ?? []).length > 0;
 
   return (
-    <div className="shell atlas">
-      <section className="atlas-hero">
-        <ConstellationBackdrop className="atlas-hero__constellation" />
-        <div className="atlas-hero__copy">
-          <p className="eyebrow eyebrow--light"><SparkIcon size={14} /> The Heritage Atlas</p>
-          <h1>Discover families. <em>Follow their posts.</em></h1>
-          <p className="lede">
-            A living directory of family houses who chose to open their doors. Read their public
-            posts, follow the houses that move you, and find a branch you might belong to.
-          </p>
-          <div className="atlas-hero__actions">
-            {!user && (
-              <>
-                <Link to="/auth?mode=signup" className="btn btn--gold">
-                  Start your family house <ArrowRightIcon size={16} />
-                </Link>
-                <Link to="/auth?next=%2Fatlas" className="btn btn--outline-light">
-                  Sign in to follow
-                </Link>
-              </>
-            )}
-            {isActive && (
-              <button type="button" className="btn btn--gold" onClick={() => setFounding(true)}>
-                <PlusIcon size={16} /> {hasHouse ? "Found another house" : "Found a family house"}
-              </button>
-            )}
-            {isPending && (
-              <Link to="/lobby" className="btn btn--gold">
-                <ShieldIcon size={16} /> Go to the waiting room
-              </Link>
-            )}
-          </div>
+    <div className="shell explore-page">
+      <header className="explore-head">
+        <div>
+          <h1>Explore</h1>
+          <p className="muted">Find public family houses to follow.</p>
         </div>
-        <div className="atlas-hero__count" aria-live="polite">
-          <b>{loading ? "…" : total}</b>
-          <span>{total === 1 ? "family house" : "family houses"} open to the world</span>
-        </div>
-      </section>
+        {isActive && (
+          <button type="button" className="btn btn--primary" onClick={() => setFounding(true)}>
+            <PlusIcon size={16} /> {hasHouse ? "Start another house" : "Start a family house"}
+          </button>
+        )}
+        {isPending && (
+          <Link to="/lobby" className="btn btn--ghost">
+            <ShieldIcon size={16} /> Requests
+          </Link>
+        )}
+      </header>
 
-      <div className="filters filters--atlas">
+      <div className="explore-search">
         <div className="search-field">
           <SearchIcon size={18} />
           <input
             className="input"
-            placeholder="Search by name, hometown or motto…"
+            placeholder="Search families, hometowns…"
             aria-label="Search family houses"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
-        <div className="segmented" role="group" aria-label="Sort family houses">
+        <div className="chip-row" role="group" aria-label="Sort family houses">
           {SORTS.map((option) => (
             <button
               key={option.value}
               type="button"
-              className={sort === option.value ? "active" : ""}
+              className={`chip ${sort === option.value ? "active" : ""}`}
               onClick={() => setSort(option.value)}
               aria-pressed={sort === option.value}
             >
@@ -166,6 +144,14 @@ export function AtlasPage() {
           ))}
         </div>
       </div>
+
+      <p className="explore-meta small muted" aria-live="polite">
+        {loading
+          ? "Loading…"
+          : `${total} ${total === 1 ? "family" : "families"}${
+              debouncedQuery ? ` for “${debouncedQuery}”` : ""
+            }`}
+      </p>
 
       {loading ? (
         <div className="house-grid">
@@ -179,7 +165,7 @@ export function AtlasPage() {
         </div>
       ) : error ? (
         <div className="state-card state-card--error" role="alert">
-          <h3>We couldn’t open the Atlas.</h3>
+          <h3>Couldn’t load families</h3>
           <p className="muted">{error}</p>
           <button type="button" className="btn btn--primary" onClick={() => load(0, true)}>
             Try again
@@ -187,15 +173,19 @@ export function AtlasPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="state-card">
-          <span className="state-card__icon"><SearchIcon size={26} /></span>
-          <h3>No houses match “{debouncedQuery}”.</h3>
-          <p className="muted">Try a different name, hometown or motto — or be the first to plant this branch of the Atlas.</p>
+          <span className="state-card__icon">
+            <SearchIcon size={24} />
+          </span>
+          <h3>No results for “{debouncedQuery}”</h3>
+          <p className="muted">Try another search.</p>
           <div className="state-card__actions">
             <button type="button" className="btn btn--ghost" onClick={() => setQuery("")}>
               Clear search
             </button>
             {!user && (
-              <Link to="/auth?mode=signup" className="btn btn--primary">Found your family house</Link>
+              <Link to="/auth?mode=signup" className="btn btn--primary">
+                Create account
+              </Link>
             )}
           </div>
         </div>
@@ -210,30 +200,14 @@ export function AtlasPage() {
             <button
               type="button"
               className="btn btn--ghost btn--block"
-              style={{ marginTop: 20 }}
+              style={{ marginTop: 16 }}
               onClick={() => load(offset, false)}
               disabled={loadingMore}
             >
-              {loadingMore ? "Loading…" : `Load more houses (${total - offset} remaining)`}
+              {loadingMore ? "Loading…" : "Load more"}
             </button>
           )}
         </>
-      )}
-
-      {!user && (
-        <section className="atlas-invite">
-          <div>
-            <p className="eyebrow"><SparkIcon size={14} /> Is your family here?</p>
-            <h2>Every house in the Atlas began with one name.</h2>
-            <p className="muted small">
-              Create a free account to follow houses, then found your own family house when you’re
-              ready. You decide who sees it — and when.
-            </p>
-          </div>
-          <Link to="/auth?mode=signup" className="btn btn--primary btn--lg">
-            Begin your family story <ArrowRightIcon size={17} />
-          </Link>
-        </section>
       )}
 
       {founding && (

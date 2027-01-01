@@ -79,7 +79,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           media_ids: media.map((m) => m.id),
         },
       });
-      push("Post shared with your family.");
+      push("Post shared.");
       onPosted(post);
       onClose();
     } catch (err) {
@@ -91,16 +91,14 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
 
   if (!user) return null;
 
+  const activeCategory = CATEGORIES.find((item) => item.value === category)?.label ?? "Memory";
+
   return (
     <Modal onClose={onClose} labelledBy="composer-title" className="modal--composer">
         <div className="modal__head" style={{ marginBottom: 16 }}>
           <div>
-            <p className="eyebrow">A new post · permanent</p>
-            <h2 id="composer-title" style={{ fontSize: 22 }}>Share a post with your family</h2>
-            <p className="small muted" style={{ marginTop: 4 }}>
-              Posts stay in your family archive until you remove them. For moments that vanish in
-              24 hours, add a story instead.
-            </p>
+            <p className="eyebrow">New post</p>
+            <h2 id="composer-title">Create post</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             ×
@@ -115,7 +113,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           <div className="composer__box">
             <div style={{ fontWeight: 600 }}>{user.full_name}</div>
             <div className="small muted">
-              {category} · {branchId === "" ? "whole family" : "a branch"} · {visibility === "public" ? "public" : "family only"}
+              {tree.name} · {activeCategory} · {visibility === "public" ? "Public" : "Family only"}
             </div>
           </div>
         </div>
@@ -128,11 +126,11 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
           maxLength={160}
           aria-label="Post title"
           data-autofocus
-          style={{ border: "none", background: "transparent", fontSize: 19, paddingLeft: 0, fontFamily: "var(--font-display)" }}
+          style={{ border: "none", background: "transparent", fontSize: 19, paddingLeft: 0 }}
         />
         <textarea
           className="textarea"
-          placeholder="Share a memory, milestone, or update you want to keep…"
+          placeholder="Share a memory, milestone, or update…"
           aria-label="Post"
           value={body}
           onChange={(e) => setBody(e.target.value)}
@@ -160,7 +158,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
               onClick={() => fileRef.current?.click()}
               disabled={uploading || media.length >= 4}
             >
-              {uploading ? "Uploading…" : media.length >= 4 ? "Photo limit (4)" : "+ Add photos"}
+              {uploading ? "Uploading…" : media.length >= 4 ? "Photo limit reached" : "Add photos"}
             </button>
             <input
               ref={fileRef}
@@ -205,7 +203,7 @@ export function Composer({ tree, onClose, onPosted }: ComposerProps) {
         </div>
 
         <button type="button" className="btn btn--primary btn--block btn--lg" onClick={handlePost} disabled={!canPost || posting} style={{ marginTop: 16 }}>
-          {posting ? "Publishing…" : visibility === "public" ? "Publish post to the Atlas" : "Publish post to family"}
+          {posting ? "Posting…" : visibility === "public" ? "Share to Atlas" : "Post to family"}
         </button>
     </Modal>
   );

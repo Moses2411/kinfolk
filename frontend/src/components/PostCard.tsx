@@ -119,7 +119,7 @@ export function PostCard({
       return false;
     }
     if (user.status === "pending_vouch") {
-      push("Once your family vouches for you, you’ll be able to react and comment.", "error");
+      push("You can react and comment once you’re vouched in.", "error");
       return false;
     }
     if (user.status !== "active") return false;
@@ -238,7 +238,7 @@ export function PostCard({
         : window.location.origin);
     if (typeof navigator.share === "function") {
       try {
-        await navigator.share({ title: story.title || `${post.tree_name} on KinFolk`, url });
+        await navigator.share({ title: story.title || `${post.tree_name} on Kinfolk`, url });
         return;
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
@@ -246,15 +246,9 @@ export function PostCard({
     }
     try {
       await navigator.clipboard.writeText(url);
-      push(
-        link
-          ? "Link to this post copied."
-          : !isFamily && post.tree_slug && houseIsPublic
-            ? "Link to the family house copied."
-            : "Link copied to clipboard."
-      );
+      push(link ? "Link copied." : "House link copied.");
     } catch {
-      push("Could not copy the link.", "error");
+      push("Couldn’t copy the link.", "error");
     }
   }
 
@@ -263,9 +257,9 @@ export function PostCard({
     if (!link) return;
     try {
       await navigator.clipboard.writeText(link);
-      push("Link to this post copied.");
+      push("Link copied.");
     } catch {
-      push("Could not copy the link.", "error");
+      push("Couldn’t copy the link.", "error");
     }
   }
 
@@ -276,7 +270,7 @@ export function PostCard({
       return;
     }
     if (user.status === "pending_vouch") {
-      push("Once your family vouches for you, you’ll be able to follow houses.", "error");
+      push("You can follow houses once you’re vouched in.", "error");
       return;
     }
     if (user.status !== "active") return;
@@ -287,11 +281,7 @@ export function PostCard({
         { method: "POST" }
       );
       setFollowing(res.following);
-      push(
-        res.following
-          ? `You’re now following ${post.tree_name}. Their public posts will appear in your feed.`
-          : `You unfollowed ${post.tree_name}.`
-      );
+      push(res.following ? `Following ${post.tree_name}.` : `Unfollowed ${post.tree_name}.`);
       onFollowChange?.(res.following);
     } catch (err) {
       push(err instanceof Error ? err.message : "Could not update follow.", "error");
@@ -312,11 +302,7 @@ export function PostCard({
       const updated: StoryState = { ...story, visibility: res.visibility };
       setStory(updated);
       onUpdated?.({ ...post, ...updated });
-      push(
-        res.visibility === "public"
-          ? "Post shared to the public archive."
-          : "Post moved to family only."
-      );
+      push(res.visibility === "public" ? "Shared to the Atlas." : "Moved to family only.");
     } catch (err) {
       push(err instanceof Error ? err.message : "Could not update who can see this post.", "error");
     } finally {
@@ -334,7 +320,7 @@ export function PostCard({
     setDeleting(true);
     try {
       await api(`/feed/posts/${post.id}`, { method: "DELETE" });
-      push("The post was removed.");
+      push("Post deleted.");
       setRemoved(true);
       onDeleted?.();
     } catch (err) {
@@ -349,8 +335,6 @@ export function PostCard({
     setReplyTo(comment.id);
   }
 
-  const sourceLabel =
-    post.source === "family" ? "Family" : post.source === "following" ? "Following" : "Atlas";
   const canReportPost = canReportContent && post.author_id !== user?.id;
   const link = storyLink();
 
@@ -461,7 +445,6 @@ export function PostCard({
         <div className="post__id">
           <div className="post__author">
             <span>{post.author_name}</span>
-            <span className={`badge badge--${post.source}`}>{sourceLabel}</span>
           </div>
           <div className="post__context">
             {post.source !== "family" && post.tree_slug ? (
@@ -507,7 +490,10 @@ export function PostCard({
           aria-label={liked ? "Unlike this post" : "Like this post"}
         >
           <HeartIcon filled={liked} />
-          {likeCount > 0 ? likeCount : ""}
+          <span>
+            {liked ? "Liked" : "Like"}
+            {likeCount > 0 ? ` · ${likeCount}` : ""}
+          </span>
         </button>
         <button
           type="button"
@@ -517,17 +503,19 @@ export function PostCard({
           aria-label="Comments"
         >
           <CommentIcon />
-          {commentCount > 0 ? commentCount : ""}
+          <span>
+            Comment
+            {commentCount > 0 ? ` · ${commentCount}` : ""}
+          </span>
         </button>
         <button type="button" className="post__action" onClick={share} aria-label="Share this post">
           <ShareIcon />
+          <span>Share</span>
         </button>
       </div>
 
       {expanded && (
         <div className="post__comments">
-          <p className="comments-head">Comments</p>
-
           {commentsLoading && <p className="muted small">Loading comments…</p>}
 
           {topLevel.map((comment) => (
@@ -575,7 +563,7 @@ export function PostCard({
 
           {commentsLoaded && comments.length === 0 && (
             <p className="muted small" style={{ paddingBottom: 8 }}>
-              No comments yet — be the first to leave a memory.
+              No comments yet.
             </p>
           )}
 
@@ -596,7 +584,7 @@ export function PostCard({
           ) : user ? (
             <p className="small muted comment-signin">
               {user.status === "pending_vouch"
-                ? "You’ll be able to join the conversation once your family vouches for you."
+                ? "You can comment once you’re vouched in."
                 : "Comments are closed for this account."}
             </p>
           ) : (
@@ -604,7 +592,7 @@ export function PostCard({
               <Link to={`/auth?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`} className="link">
                 Sign in
               </Link>{" "}
-              to like and join the conversation.
+              to comment.
             </p>
           )}
         </div>
@@ -628,7 +616,7 @@ export function PostCard({
       {confirmingDelete && (
         <ConfirmDialog
           title="Delete this post?"
-          body={`“${story.title}” will be removed from the family archive, along with its photographs and comments. This can’t be undone.`}
+          body={`“${story.title || "This post"}” will be permanently deleted with its photos and comments.`}
           confirmLabel="Delete post"
           busyLabel="Deleting…"
           busy={deleting}

@@ -5,7 +5,7 @@ import type { FamilyStoryRead, MediaRead, TreePayload } from "../lib/types";
 import { Avatar } from "./Avatar";
 import { Modal } from "./Modal";
 import { useToast } from "./Toast";
-import { PlusIcon, SparkIcon } from "./icons";
+import { PlusIcon } from "./icons";
 
 interface StoryComposerProps {
   tree: TreePayload;
@@ -36,7 +36,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
     const file = files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      push("Only photographs can be used for a story.", "error");
+      push("Use a photo for your story.", "error");
       if (fileRef.current) fileRef.current.value = "";
       return;
     }
@@ -51,7 +51,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
       setMedia(asset);
     } catch (err) {
       push(
-        err instanceof Error ? err.message : "Could not upload that photograph.",
+        err instanceof Error ? err.message : "Couldn’t upload that photo.",
         "error"
       );
     } finally {
@@ -71,7 +71,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
           media_id: media?.id ?? null,
         },
       });
-      push("Story shared — it disappears in 24 hours.");
+      push("Story shared. It disappears in 24 hours.");
       onCreated(story);
       onClose();
     } catch (err) {
@@ -87,13 +87,8 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
     <Modal onClose={close} labelledBy="story-composer-title" className="modal--story">
       <div className="modal__head" style={{ marginBottom: 14 }}>
         <div>
-          <p className="eyebrow">
-            <SparkIcon size={14} /> 24-hour story
-          </p>
-          <h2 id="story-composer-title">Share a moment in {tree.name}</h2>
-          <p className="small muted" style={{ marginTop: 4 }}>
-            A quick story for your house. It disappears after 24 hours.
-          </p>
+          <p className="eyebrow">24-hour story</p>
+          <h2 id="story-composer-title">Add to your story</h2>
         </div>
         <button type="button" className="icon-btn" onClick={close} aria-label="Close" disabled={busy}>
           ×
@@ -110,14 +105,9 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
           </>
         ) : (
           <div className="story-composer__placeholder">
-            <span className="story-composer__placeholder-icon">
-              <SparkIcon size={24} />
-            </span>
-            <b>{caption.trim() ? "Text story" : "Add a photograph or a caption"}</b>
+            <b>{caption.trim() ? "Text story" : "Add a photo or write something"}</b>
             <span className="small">
-              {caption.trim()
-                ? "Your words will appear on a canvas in your house colours."
-                : "Photos are optional — a short text moment works too."}
+              {caption.trim() ? "Shown on a simple text card." : "Photo optional"}
             </span>
           </div>
         )}
@@ -159,7 +149,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
             size="sm"
           />
           <span className="small muted">
-            Visible to members of <b>{tree.name}</b>
+            Visible to <b>{tree.name}</b>
           </span>
         </div>
       </div>
@@ -172,7 +162,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
         className="textarea story-composer__caption"
         value={caption}
         onChange={(event) => setCaption(event.target.value)}
-        placeholder="What is happening right now?"
+        placeholder="Write a caption…"
         maxLength={MAX_CAPTION}
         rows={3}
         data-autofocus
@@ -181,11 +171,6 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
         {caption.length}/{MAX_CAPTION}
       </div>
 
-      <p className="story-composer__note">
-        Stories are quick moments that vanish in 24 hours. For milestones and memories you want
-        kept in the family archive, close this and share a post instead.
-      </p>
-
       <button
         type="button"
         className="btn btn--primary btn--block btn--lg"
@@ -193,7 +178,7 @@ export function StoryComposer({ tree, onClose, onCreated }: StoryComposerProps) 
         disabled={!canShare}
         style={{ marginTop: 14 }}
       >
-        {sharing ? "Sharing story…" : "Share story · disappears in 24h"}
+        {sharing ? "Sharing…" : "Share story · 24h"}
       </button>
     </Modal>
   );

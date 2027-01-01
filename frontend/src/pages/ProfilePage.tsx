@@ -5,7 +5,7 @@ import { FoundHouseModal } from "../components/FoundHouseModal";
 import { HouseCard, houseCrest } from "../components/HouseCard";
 import { PostCard } from "../components/PostCard";
 import { useToast } from "../components/Toast";
-import { ArrowRightIcon, HeartIcon, PlusIcon, ShieldIcon, SparkIcon } from "../components/icons";
+import { HeartIcon, PlusIcon, ShieldIcon, SparkIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type {
@@ -106,9 +106,9 @@ export function ProfilePage() {
       });
       const me = await api<UserProfile>("/auth/me");
       setUser(me);
-      push("Profile picture updated.");
+      push("Photo updated.");
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not update your picture.", "error");
+      push(err instanceof Error ? err.message : "Couldn’t update your photo.", "error");
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -123,10 +123,10 @@ export function ProfilePage() {
       );
       if (!res.following) {
         setFollowing((prev) => prev.filter((item) => item.slug !== card.slug));
-        push(`You unfollowed ${card.name}.`);
+        push(`Unfollowed ${card.name}.`);
       }
     } catch (err) {
-      push(err instanceof Error ? err.message : "Could not update follow.", "error");
+      push(err instanceof Error ? err.message : "Couldn’t update follow.", "error");
     }
   }
 
@@ -134,7 +134,7 @@ export function ProfilePage() {
 
   const roleLabel = activeMembership
     ? activeMembership.role === "tree_admin"
-      ? "Keeper · Tree admin"
+      ? "Keeper"
       : "Family member"
     : user.status === "pending_vouch"
       ? "Waiting for a vouch"
@@ -176,23 +176,25 @@ export function ProfilePage() {
   }
 
   const activeNode = activeMembership?.node ?? null;
-  const nodeContext = activeNode
-    ? `${activeNode.generation === 0 ? "Root of" : activeNode.generation === 1 ? "Branch of" : "Rising generation of"} `
-    : null;
+  const metaItems = [
+    roleLabel,
+    activeMembership?.tree_name ?? null,
+    user.hometown || null,
+  ].filter(Boolean);
 
   return (
     <div className="shell profile-page">
-      <section className="card profile-hero">
-        <div className="profile-hero__avatar">
+      <section className="card profile-head">
+        <div className="profile-head__avatar">
           <Avatar name={user.full_name} photoUrl={activeNode?.photo_thumb_url} size="lg" />
           {isMember && (
             <button
               type="button"
-              className="btn btn--subtle btn--sm profile-hero__edit"
+              className="profile-photo-btn"
               onClick={() => fileRef.current?.click()}
               disabled={uploading}
             >
-              {uploading ? "…" : "Edit photo"}
+              {uploading ? "…" : "Change photo"}
             </button>
           )}
           <input
@@ -204,29 +206,34 @@ export function ProfilePage() {
           />
         </div>
 
-        <div className="profile-hero__body">
-          <p className="eyebrow">Your profile</p>
-          <div className="profile-hero__name">
+        <div className="profile-head__body">
+          <div className="profile-head__name">
             <h1>{user.full_name}</h1>
-            <span className="badge badge--family">{roleLabel}</span>
             {user.is_platform_admin && (
-              <span className="badge badge--moderator"><ShieldIcon size={12} /> Moderator</span>
+              <span className="badge badge--moderator">
+                <ShieldIcon size={12} /> Moderator
+              </span>
             )}
           </div>
-          <p className="muted">{user.email}</p>
-          {nodeContext && (
-            <p className="small muted">
-              {nodeContext}
-              <b style={{ color: "var(--text)" }}>{tree?.name ?? activeMembership?.tree_name ?? "your family house"}</b>
-              {activeNode?.spouse_name ? ` · with ${activeNode.spouse_name}` : ""}
-            </p>
-          )}
-          {user.bio && <p className="profile-hero__bio">{user.bio}</p>}
-          {user.hometown && <p className="muted small profile-hero__place">{user.hometown}</p>}
+          <p className="profile-head__meta small muted">{metaItems.join(" · ")}</p>
+          {user.bio && <p className="profile-head__bio">{user.bio}</p>}
+          <div className="profile-head__stats">
+            <span>
+              <b>{posts.length}</b> posts
+            </span>
+            <span>
+              <b>{memberships.length}</b> houses
+            </span>
+            <span>
+              <b>{following.length}</b> following
+            </span>
+          </div>
         </div>
 
-        <div className="profile-hero__actions">
-          <Link to="/settings" className="btn btn--ghost btn--sm">Edit profile &amp; settings</Link>
+        <div className="profile-head__actions">
+          <Link to="/settings" className="btn btn--ghost btn--sm">
+            Edit profile
+          </Link>
           {isMember && activeMembership && (
             <button
               type="button"
@@ -236,7 +243,7 @@ export function ProfilePage() {
                 navigate("/tree");
               }}
             >
-              Open lineage <ArrowRightIcon size={15} />
+              Open tree
             </button>
           )}
         </div>
@@ -244,28 +251,32 @@ export function ProfilePage() {
 
       {user.status === "pending_vouch" && (
         <section className="notice notice--gold">
-          <span className="notice__icon"><ShieldIcon size={20} /></span>
+          <span className="notice__icon">
+            <ShieldIcon size={19} />
+          </span>
           <div>
-            <b>Your account is in the waiting room.</b>
+            <b>Waiting for a vouch</b>
             <p className="small muted">
-              Two members of the family house need to vouch for you before you can see the tree and
-              share posts. You can check your progress at any time.
+              Two members must vouch for you before you can join the house.
             </p>
           </div>
-          <Link to="/lobby" className="btn btn--primary btn--sm">Go to the waiting room</Link>
+          <Link to="/lobby" className="btn btn--primary btn--sm">
+            Requests
+          </Link>
         </section>
       )}
 
       {isMember && (
         <section className="profile-section">
-          <div className="section-head">
-            <div>
-              <p className="eyebrow"><SparkIcon size={14} /> Your heritage</p>
-              <h2>Houses you belong to</h2>
-            </div>
+          <div className="profile-section__head">
+            <h2>Your houses</h2>
             {isActive && (
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setFounding(true)}>
-                <PlusIcon size={15} /> Found another house
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setFounding(true)}
+              >
+                <PlusIcon size={15} /> Start a house
               </button>
             )}
           </div>
@@ -273,7 +284,11 @@ export function ProfilePage() {
             {memberships.map((membership) => (
               <article
                 key={membership.tree_id}
-                className={`card membership-card${membership.tree_slug === activeMembership?.tree_slug ? " membership-card--active" : ""}`}
+                className={`card membership-card${
+                  membership.tree_slug === activeMembership?.tree_slug
+                    ? " membership-card--active"
+                    : ""
+                }`}
               >
                 <div className="membership-card__head">
                   <div className={`membership-card__cover cover-${membership.cover_theme}`}>
@@ -283,22 +298,25 @@ export function ProfilePage() {
                     <h3>{membership.tree_name}</h3>
                     <p className="small muted">
                       {membership.role === "tree_admin" ? "Keeper" : "Family member"} ·{" "}
-                      {membership.tree_visibility === "public" ? "Public house" : "Private house"}
+                      {membership.tree_visibility === "public" ? "Public" : "Private"}
                     </p>
                   </div>
                 </div>
                 <div className="membership-card__place">
-                  <span className="eyebrow">Your place</span>
                   {membership.node ? (
                     <>
                       <b>{membership.node.full_name}</b>
                       <span className="small muted">
                         {membership.node.generation === 0
-                          ? "Root of the lineage"
+                          ? "Root"
                           : membership.node.generation === 1
-                            ? "Branch of the lineage"
-                            : `${membership.node.generation} generations deep`}
-                        {" · "}joined {new Date(membership.joined_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })}
+                            ? "Branch"
+                            : `${membership.node.generation} generations deep`}{" "}
+                        · joined{" "}
+                        {new Date(membership.joined_at).toLocaleDateString(undefined, {
+                          month: "short",
+                          year: "numeric",
+                        })}
                       </span>
                     </>
                   ) : (
@@ -313,7 +331,7 @@ export function ProfilePage() {
                     navigate("/tree");
                   }}
                 >
-                  Open lineage <ArrowRightIcon size={15} />
+                  Open tree
                 </button>
               </article>
             ))}
@@ -323,29 +341,32 @@ export function ProfilePage() {
 
       {isActive && (
         <section className="profile-section">
-          <div className="section-head">
-            <div>
-              <p className="eyebrow"><HeartIcon size={14} /> Following</p>
-              <h2>Houses you follow</h2>
-            </div>
-            <Link to="/atlas" className="btn btn--ghost btn--sm">Find more houses</Link>
+          <div className="profile-section__head">
+            <h2>Following</h2>
+            <Link to="/atlas" className="btn btn--ghost btn--sm">
+              Find families
+            </Link>
           </div>
           {followingLoading ? (
             <div className="house-grid house-grid--shelf">
               {[0, 1, 2].map((item) => (
-                <div className="skeleton" style={{ height: 250, borderRadius: 18 }} key={item} />
+                <div className="skeleton" style={{ height: 220, borderRadius: 12 }} key={item} />
               ))}
             </div>
           ) : following.length === 0 ? (
             <div className="inline-empty">
-              <span className="inline-empty__icon"><HeartIcon size={20} /></span>
+              <span className="inline-empty__icon">
+                <HeartIcon size={18} />
+              </span>
               <div>
-                <b>You aren’t following any houses yet.</b>
+                <b>Not following any houses yet</b>
                 <p className="small muted">
-                  Follow a family house in the Atlas and their public posts will appear on your home feed.
+                  Follow families to see their public posts in your feed.
                 </p>
               </div>
-              <Link to="/atlas" className="btn btn--primary btn--sm">Explore the Atlas</Link>
+              <Link to="/atlas" className="btn btn--primary btn--sm">
+                Explore
+              </Link>
             </div>
           ) : (
             <div className="house-grid house-grid--shelf">
@@ -359,23 +380,24 @@ export function ProfilePage() {
 
       {isMember ? (
         <section className="feed profile-stories">
-          <div className="section-head">
-            <div>
-              <p className="eyebrow"><SparkIcon size={14} /> Your archive{activeMembership ? ` · ${activeMembership.tree_name}` : ""}</p>
-              <h2>My posts{activeMembership ? ` in ${activeMembership.tree_name}` : ""}</h2>
-            </div>
+          <div className="profile-section__head">
+            <h2>Posts</h2>
             <Link to="/" className="btn btn--ghost btn--sm">
-              <PlusIcon size={15} /> Share a post
+              <PlusIcon size={15} /> New post
             </Link>
           </div>
           {loading ? (
-            <div className="skeleton" style={{ height: 220, borderRadius: 18 }} />
+            <div className="skeleton" style={{ height: 220, borderRadius: 12 }} />
           ) : posts.length === 0 ? (
             <div className="state-card">
-              <span className="state-card__icon"><SparkIcon size={24} /></span>
+              <span className="state-card__icon">
+                <SparkIcon size={22} />
+              </span>
               <h3>No posts yet</h3>
-              <p className="muted">Share your first post from the home feed — it will live here in your permanent archive.</p>
-              <Link to="/" className="btn btn--primary">Share your first post</Link>
+              <p className="muted">Posts you share will appear here.</p>
+              <Link to="/" className="btn btn--primary">
+                Create post
+              </Link>
             </div>
           ) : (
             posts.map((post) => (
@@ -392,18 +414,16 @@ export function ProfilePage() {
         <section className="profile-section">
           <div className="explorer-callout card">
             <div>
-              <p className="eyebrow"><SparkIcon size={14} /> Explorer</p>
-              <h2>Ready to bring your own family together?</h2>
-              <p className="muted">
-                You can keep exploring the Atlas for as long as you like. When you’re ready, found
-                a family house of your own — it takes a minute, and you become its first keeper.
-              </p>
+              <h2>Start your family tree</h2>
+              <p className="muted">Create a family house and invite your relatives.</p>
             </div>
             <div className="explorer-callout__actions">
               <button type="button" className="btn btn--primary" onClick={() => setFounding(true)}>
-                <PlusIcon size={16} /> Found a family house
+                <PlusIcon size={16} /> Start a family house
               </button>
-              <Link to="/atlas" className="btn btn--ghost">Explore the Atlas</Link>
+              <Link to="/atlas" className="btn btn--ghost">
+                Explore
+              </Link>
             </div>
           </div>
         </section>

@@ -1,8 +1,8 @@
-# KinFolk — The living constellation of your family
+# Kinfolk — Your family, one place to share
 
 **KinFolk** is an open heritage platform for every family. Anyone can explore the **Heritage Atlas**, found a family house, grow a kinship-verified tree, share stories and photographs, and invite relatives to claim their prepared place. The seeded **Joseph Edache Family** is just one house now — and it stays private unless its keeper chooses to publish it.
 
-- **Brand:** evergreen + gold on warm parchment, Fraunces display + Inter body, and a text-only “Kinfolk” wordmark shared by the navigation, auth screens, favicon and PWA icons.
+- **Brand:** clean white and gray surfaces, flat borders, Inter throughout, an evergreen action accent, and a text-only “Kinfolk” wordmark shared by the navigation, auth screens, favicon and PWA icons.
 - **Built with:** FastAPI · PostgreSQL / SQLite · SQLAlchemy 2 · Pydantic v2 · Pillow · React 18 + TypeScript + Vite PWA.
 
 ---
@@ -126,7 +126,7 @@ Useful URLs: `/` (landing or home), `/atlas` (Heritage Atlas), `/docs` (OpenAPI)
 - `lib/auth.tsx` exposes `applyToken`, `refreshUser`, `setUser`, `safeNextPath`, `landingFor`; a 401 broadcasts `kinfolk:unauthorized` and clears the session.
 - `NavBar` has an account dropdown, guest actions and a mobile bottom bar; `Modal` traps focus, closes on Escape and restores focus; `Toast` handles info and error messages.
 - Accessible shell: skip link, `main#main`, labelled controls, radio-card house visibility picker, keyboard-visible focus rings, `prefers-reduced-motion` support.
-- PWA: refreshed `manifest.json`, cache bump `kinfolk-shell-v3.2.0`, wordmark-only favicon and icons regenerated via `python scripts/generate_icons.py`.
+- PWA: refreshed `manifest.json`, cache bump `kinfolk-shell-v3.3.0`, wordmark-only favicon and icons regenerated via `python scripts/generate_icons.py`.
 
 ### Heritage Atlas
 

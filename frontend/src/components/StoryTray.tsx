@@ -8,7 +8,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { StoryComposer } from "./StoryComposer";
 import { StoryViewer } from "./StoryViewer";
 import { useToast } from "./Toast";
-import { PlusIcon, SparkIcon } from "./icons";
+import { PlusIcon } from "./icons";
 
 interface StoryTrayProps {
   tree: TreePayload;
@@ -41,7 +41,7 @@ export function StoryTray({ tree }: StoryTrayProps) {
       .catch((err) => {
         if (!cancelled) {
           setStories([]);
-          setLoadError(err instanceof Error ? err.message : "Could not load stories.");
+          setLoadError(err instanceof Error ? err.message : "Couldn’t load stories.");
         }
       })
       .finally(() => {
@@ -100,15 +100,10 @@ export function StoryTray({ tree }: StoryTrayProps) {
   }
 
   return (
-    <section className="story-tray" aria-label={`24-hour stories in ${tree.name}`}>
+    <section className="story-tray" aria-label={`Stories in ${tree.name}`}>
       <div className="story-tray__head">
-        <div>
-          <p className="eyebrow">
-            <SparkIcon size={13} /> 24-hour stories · {tree.name}
-          </p>
-          <h2>Quick moments that vanish</h2>
-        </div>
-        <span className="story-tray__pill">24h only</span>
+        <h2>Stories</h2>
+        <span className="story-tray__pill">24h</span>
       </div>
 
       {loading ? (
@@ -165,23 +160,12 @@ export function StoryTray({ tree }: StoryTrayProps) {
 
       {loadError && !loading && (
         <p className="story-tray__error" role="alert">
-          Couldn’t load stories right now.{" "}
+          Couldn’t load stories.{" "}
           <button type="button" className="link" onClick={() => setReloadKey((key) => key + 1)}>
             Try again
           </button>
         </p>
       )}
-
-      {!loading && !loadError && groups.length === 0 && (
-        <p className="story-tray__empty">
-          No active stories right now. Share a quick moment — it disappears after 24 hours.
-        </p>
-      )}
-
-      <p className="story-tray__note">
-        Stories are visible only to members of this house and vanish 24 hours after posting.{" "}
-        <b>Posts</b> stay in your family archive until removed.
-      </p>
 
       {composing && (
         <StoryComposer
@@ -206,10 +190,8 @@ export function StoryTray({ tree }: StoryTrayProps) {
           title="Delete this story?"
           body={
             <>
-              This story will disappear immediately for everyone in <b>{tree.name}</b>.{" "}
-              {deleteTarget.media
-                ? "The photo attached to it is removed too and cannot be restored."
-                : "This can’t be undone."}
+              This story will be removed for everyone in <b>{tree.name}</b>.{" "}
+              {deleteTarget.media ? "The photo will be deleted too." : "This can’t be undone."}
             </>
           }
           confirmLabel="Delete story"

@@ -1,56 +1,33 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { BrandLink, ConstellationBackdrop } from "./Brand";
+import { BrandLink } from "./Brand";
 
 interface AuthLayoutProps {
-  asideTitle: string;
-  asideLede: string;
+  /** Kept for compatibility with older recovery and invite screens. */
+  asideTitle?: string;
+  asideLede?: string;
   marks?: string[];
   children: ReactNode;
   /** Small line under the card, e.g. back to home. */
   below?: ReactNode;
 }
 
-/** Split-screen layout shared by sign-in, recovery and invitation pages. */
-export function AuthLayout({ asideTitle, asideLede, marks = [], children, below }: AuthLayoutProps) {
+/** Centered, social-style auth card shared by sign-in, recovery and invitation pages. */
+export function AuthLayout({ children, below }: AuthLayoutProps) {
   return (
-    <div className="auth">
-      <aside className="auth__brand">
-        <ConstellationBackdrop className="auth__constellation" />
-        <div className="auth__brand-top">
-          <BrandLink to="/" light />
-        </div>
-        <div className="auth__brand-copy">
-          <p className="eyebrow eyebrow--light">The living heritage network</p>
-          <h1>{asideTitle}</h1>
-          <p className="lede">{asideLede}</p>
-        </div>
-        <div className="auth__brand-bottom">
-          {marks.length > 0 && (
-            <div className="marks">
-              {marks.map((mark) => (
-                <span className="mark-chip" key={mark}>
-                  {mark}
-                </span>
-              ))}
-            </div>
-          )}
-          <p className="auth__quote">“Every name kept · Every story told · Every generation connected.”</p>
-        </div>
-      </aside>
-
+    <div className="auth auth--clean">
       <main className="auth__panel">
-        <div className="auth__mobile-brand">
-          <BrandLink to="/" />
-        </div>
         <div className="auth__card">
+          <div className="auth__logo">
+            <BrandLink to="/" />
+          </div>
           {children}
-          {below ?? (
-            <p className="auth__foot">
-              <Link to="/">← Back to KinFolk</Link>
-            </p>
-          )}
         </div>
+        {below ?? (
+          <p className="auth__foot">
+            <Link to="/">Back to home</Link>
+          </p>
+        )}
       </main>
     </div>
   );

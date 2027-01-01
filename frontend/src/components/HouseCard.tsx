@@ -19,7 +19,7 @@ interface HouseCardProps {
   compact?: boolean;
 }
 
-/** Family house card used in the Atlas, landing page, profile shelf and suggestions. */
+/** Family house card used in Explore, the landing page, profile shelf and suggestions. */
 export function HouseCard({ card, onFollow, followLabel, compact = false }: HouseCardProps) {
   const crest = houseCrest(card.name);
   return (
@@ -41,35 +41,40 @@ export function HouseCard({ card, onFollow, followLabel, compact = false }: Hous
           <h3>
             <Link to={`/families/${card.slug}`}>{card.name}</Link>
           </h3>
-          {card.viewer_is_member && <span className="badge badge--family">Your house</span>}
+          {card.viewer_is_member && <span className="badge badge--family">Member</span>}
+        </div>
+        <div className="house-card__place small muted">
+          {card.hometown || "Family house"}
+          {card.founded_year ? ` · Est. ${card.founded_year}` : ""}
         </div>
         {card.motto && <div className="motto">“{card.motto}”</div>}
-        <div className="house-card__place small muted">
-          {card.hometown || "Hometown not told yet"}
-          {card.founded_year ? ` · est. ${card.founded_year}` : ""}
-        </div>
       </div>
       <div className="house-card__meta">
-        <span><b>{card.generations}</b> gen</span>
-        <span><b>{card.lives}</b> lives</span>
-        <span><b>{card.branches}</b> branches</span>
-        <span><b>{card.followers}</b> followers</span>
+        <span>
+          <b>{card.generations}</b> generations
+        </span>
+        <span>
+          <b>{card.lives}</b> people
+        </span>
+        <span>
+          <b>{card.followers}</b> followers
+        </span>
       </div>
-      {(onFollow || card.legacy_rank > 0) && (
-        <div className="house-card__actions">
-          {onFollow && (
-            <button
-              type="button"
-              className={`btn btn--sm ${card.is_following ? "btn--subtle" : "btn--primary"}`}
-              onClick={() => onFollow(card)}
-              aria-pressed={card.is_following}
-            >
-              {card.is_following ? "Following ✓" : followLabel ?? "Follow"}
-            </button>
-          )}
-          <span className="small muted house-card__rank">Legacy rank #{card.legacy_rank}</span>
-        </div>
-      )}
+      <div className="house-card__actions">
+        <Link to={`/families/${card.slug}`} className="btn btn--ghost btn--sm">
+          View
+        </Link>
+        {onFollow && (
+          <button
+            type="button"
+            className={`btn btn--sm ${card.is_following ? "btn--subtle" : "btn--primary"}`}
+            onClick={() => onFollow(card)}
+            aria-pressed={card.is_following}
+          >
+            {card.is_following ? "Following" : followLabel ?? "Follow"}
+          </button>
+        )}
+      </div>
     </article>
   );
 }

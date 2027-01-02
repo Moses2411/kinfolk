@@ -1,4 +1,4 @@
-const CACHE_NAME = "kinfolk-shell-v3.7.0";
+const CACHE_NAME = "kinfolk-shell-v3.8.0";
 const SHELL = ["/", "/manifest.json", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {

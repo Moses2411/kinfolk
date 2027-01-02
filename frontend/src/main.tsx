@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import "@fontsource-variable/inter/wght.css";
 import App from "./App";
+import { applyColorMode, getColorMode } from "./lib/theme";
 import "./index.css";
 import "./social.css";
+
+applyColorMode(getColorMode());
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

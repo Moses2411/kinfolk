@@ -120,7 +120,7 @@ def test_feed_is_private_and_supports_branch_and_category_filters(client):
     assert denied.status_code == 403
 
 
-def test_tree_reports_story_nodes_for_recent_posts(client):
+def test_tree_reports_story_nodes_from_active_stories_not_posts(client):
     admin = admin_headers(client)
     tree = get_tree(client, admin)
     alice_token, alice_user = create_member(
@@ -130,26 +130,39 @@ def test_tree_reports_story_nodes_for_recent_posts(client):
     moses = find_node(tree, "Moses")
 
     before = get_tree(client, admin)
-    story_ids = {item["node_id"] for item in before["story_nodes"]}
-    # The seeded posts are authored by Moses, so his node already glows.
-    assert moses["id"] in story_ids
-    assert alice["id"] not in story_ids
+    # Permanent seeded posts (authored by Moses) never make a node glow.
+    assert before["story_nodes"] == []
 
     created = client.post(
         "/api/feed/posts",
-        json={"title": "Alice's story", "body": "Hello from my branch.", "category": "update"},
+        json={"title": "Alice's update", "body": "Hello from my branch.", "category": "update"},
         headers=auth(alice_token),
     )
     assert created.status_code == 201, created.text
 
-    after = get_tree(client, admin)
-    after_ids = {item["node_id"] for item in after["story_nodes"]}
-    assert alice["id"] in after_ids
+    after_post = get_tree(client, admin)
+    post_story_ids = {item["node_id"] for item in after_post["story_nodes"]}
+    assert moses["id"] not in post_story_ids
+    assert alice["id"] not in post_story_ids
+
+    story = client.post(
+        "/api/stories",
+        json={"caption": "A moment from Alice."},
+        headers=auth(alice_token),
+    )
+    assert story.status_code == 201, story.text
+
+    after_story = get_tree(client, admin)
+    glowing = {item["node_id"]: item for item in after_story["story_nodes"]}
+    assert alice["id"] in glowing
+    assert moses["id"] not in glowing
+    assert glowing[alice["id"]]["story_count"] == 1
+    assert glowing[alice["id"]]["expires_at"]
 
     # The "mine" filter powers the profile page.
     mine = client.get("/api/feed/posts", params={"mine": "true"}, headers=auth(alice_token)).json()
     assert all(item["author_id"] == alice_user["id"] for item in mine["items"])
-    assert "Alice's story" in [item["title"] for item in mine["items"]]
+    assert "Alice's update" in [item["title"] for item in mine["items"]]
 
 
 def test_comment_replies_and_reactions(client):

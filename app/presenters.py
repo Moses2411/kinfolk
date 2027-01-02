@@ -7,23 +7,27 @@ guarantees that permission flags and privacy filters are applied consistently.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from app import kinship
 from app.graph import (
     branch_of,
+    branch_scope_for_node,
     can_add_child,
     can_invite_node,
     can_manage_node,
     descendant_ids,
+    filter_visible_nodes,
     is_branch_relative,
+    membership_has_full_access,
     node_index,
     ordered_nodes,
+    post_branch_scope_ids,
     relationship_path,
     roots,
+    visible_node_ids,
 )
 from app.media_service import media_read, signed_media_url
 from app.membership import (
@@ -32,15 +36,18 @@ from app.membership import (
     node_for_tree,
     node_is_claimed,
 )
+from app.relationship_labels import display_author_name
 from app.models import (
     AuditLog,
     FamilyMembership,
     FamilyNode,
     FamilyPost,
+    FamilyStory,
     FamilyTree,
     FamilyVisibility,
     InviteToken,
     PostVisibility,
+    StoryComment,
     User,
     UserRole,
     VouchRequest,
@@ -55,6 +62,8 @@ from app.schemas import (
     InviteCreated,
     InviteRead,
     LobbyStatusResponse,
+    MemberProfileResponse,
+    MemberProfileStats,
     NodeBrief,
     NodeDetailResponse,
     PathStep,
@@ -118,7 +127,13 @@ def comment_payload(
     return StoryCommentRead(
         id=comment.id,
         author_id=comment.user_id,
-        author_name=author.full_name if author else "KinFolk",
+        author_name=display_author_name(
+            viewer,
+            author,
+            tree_id,
+            object_session(comment),
+            author.full_name if author else "KinFolk",
+        ),
         author_photo_url=photo,
         body=comment.body,
         created_at=comment.created_at,
@@ -154,6 +169,7 @@ def user_profile(user: User, db: Session | None = None) -> UserProfile:
                 .options(
                     joinedload(FamilyMembership.tree),
                     joinedload(FamilyMembership.node),
+                    joinedload(FamilyMembership.access_branch),
                 )
                 .order_by(FamilyMembership.joined_at, FamilyMembership.id)
             ).all()
@@ -173,6 +189,11 @@ def user_profile(user: User, db: Session | None = None) -> UserProfile:
                 cover_theme=item.tree.cover_theme,
                 role=item.role,
                 node=node_brief(item.node) if item.node is not None else None,
+                access_branch=(
+                    node_brief(item.access_branch)
+                    if item.access_branch is not None
+                    else None
+                ),
                 joined_at=item.joined_at,
             )
         )
@@ -305,37 +326,51 @@ def _branch_activity(db: Session, tree_id: int, nodes: list[FamilyNode]) -> list
     return activity
 
 
-STORY_RECENT_DAYS = 7
+def _story_nodes(
+    db: Session | None,
+    tree_id: int,
+    visible_ids: set[int] | None = None,
+) -> list[StoryNode]:
+    """Nodes with at least one active 24-hour story, plus the latest expiry."""
 
-
-def _story_nodes(db: Session | None, tree_id: int) -> list[StoryNode]:
-    """Nodes whose member posted recently — these light a story ring on the lineage."""
     if db is None:
         return []
+    now = utcnow()
     rows = db.execute(
         select(
             FamilyMembership.node_id,
-            func.count(FamilyPost.id),
-            func.max(FamilyPost.created_at),
+            func.count(FamilyStory.id),
+            func.max(FamilyStory.created_at),
+            func.max(FamilyStory.expires_at),
         )
         .join(
-            FamilyPost,
-            FamilyPost.author_user_id == FamilyMembership.user_id,
+            FamilyStory,
+            (FamilyStory.author_user_id == FamilyMembership.user_id)
+            & (FamilyStory.tree_id == FamilyMembership.tree_id),
         )
         .where(
             FamilyMembership.tree_id == tree_id,
-            FamilyPost.tree_id == tree_id,
+            FamilyStory.tree_id == tree_id,
+            FamilyStory.expires_at > now,
         )
         .group_by(FamilyMembership.node_id)
     ).all()
-    cutoff = utcnow() - timedelta(days=STORY_RECENT_DAYS)
     result: list[StoryNode] = []
-    for node_id, count, latest in rows:
-        if latest is None or as_utc(latest) < cutoff:
+    for node_id, count, latest, expires_at in rows:
+        node_id_int = int(node_id)
+        if visible_ids is not None and node_id_int not in visible_ids:
+            continue
+        if latest is None or expires_at is None:
             continue
         result.append(
-            StoryNode(node_id=int(node_id), post_count=int(count), latest_post_at=latest)
+            StoryNode(
+                node_id=node_id_int,
+                story_count=int(count),
+                latest_story_at=latest,
+                expires_at=expires_at,
+            )
         )
+    result.sort(key=lambda item: item.node_id)
     return result
 
 
@@ -346,9 +381,10 @@ def build_tree_payload(
     db: Session | None = None,
     membership: FamilyMembership | None = None,
 ) -> TreePayload:
+    membership = membership or membership_for_tree(viewer, tree.id)
+    nodes = filter_visible_nodes(nodes, membership)
     index = node_index(nodes)
     photo_url, photo_thumb_url = _tree_photo_urls(tree)
-    membership = membership or membership_for_tree(viewer, tree.id)
     viewer_node = index.get(membership.node_id) if membership is not None else None
     relationships = (
         {node.id: kinship.relationship_to(viewer_node, node, nodes) for node in nodes}
@@ -358,7 +394,7 @@ def build_tree_payload(
     invitable_ids: set[int]
     if membership is not None and membership.role == UserRole.TREE_ADMIN:
         invitable_ids = {node.id for node in nodes}
-    elif membership is not None:
+    elif membership is not None and membership_has_full_access(membership):
         invitable_ids = descendant_ids(nodes, membership.node_id)
     else:
         invitable_ids = set()
@@ -415,7 +451,7 @@ def build_tree_payload(
         twin_groups=twins,
         stats=_stats(nodes),
         active_branches=_branch_activity(db, tree.id, nodes) if db is not None else [],
-        story_nodes=_story_nodes(db, tree.id),
+        story_nodes=_story_nodes(db, tree.id, set(payloads.keys())),
         viewer_node_id=membership.node_id if membership is not None else None,
         viewer_role=membership.role if membership is not None else None,
         viewer_is_admin=bool(
@@ -424,6 +460,14 @@ def build_tree_payload(
         viewer_can_manage_settings=bool(
             membership is not None and membership.role == UserRole.TREE_ADMIN
         ),
+        viewer_access_branch=(
+            node_brief(index[membership.access_branch_id])
+            if membership is not None
+            and not membership_has_full_access(membership)
+            and membership.access_branch_id in index
+            else None
+        ),
+        viewer_has_full_access=membership_has_full_access(membership),
     )
 
 
@@ -503,9 +547,18 @@ def post_payload(
         category=post.category,
         visibility=post.visibility,
         author_id=post.author_user_id,
-        author_name=post.author.full_name,
+        author_name=display_author_name(
+            viewer,
+            post.author,
+            post.tree_id,
+            object_session(post),
+            post.author.full_name,
+        ),
         author_role=author_role,
         author_photo_url=user_photo_url(post.author, post.tree_id),
+        author_node_id=(
+            author_membership.node_id if author_membership is not None else None
+        ),
         branch_node_id=post.branch_node_id,
         branch_name=post.branch_node.full_name if post.branch_node else None,
         media=[media_read(asset) for asset in post.media],
@@ -555,12 +608,17 @@ def build_node_detail(
     viewer: User,
     membership: FamilyMembership | None = None,
 ) -> NodeDetailResponse:
-    index = node_index(nodes)
     membership = membership or membership_for_tree(viewer, node.tree_id)
+    nodes = filter_visible_nodes(nodes, membership)
+    index = node_index(nodes)
     invitable_ids = (
         {item.id for item in nodes}
         if membership is not None and membership.role == UserRole.TREE_ADMIN
-        else descendant_ids(nodes, membership.node_id) if membership is not None else set()
+        else (
+            descendant_ids(nodes, membership.node_id)
+            if membership is not None and membership_has_full_access(membership)
+            else set()
+        )
     )
     viewer_node = index.get(membership.node_id) if membership is not None else None
     relationships = (
@@ -688,6 +746,102 @@ def build_node_detail(
     )
 
 
+def build_member_profile(
+    db: Session,
+    tree: FamilyTree,
+    node: FamilyNode,
+    nodes: list[FamilyNode],
+    viewer: User,
+    membership: FamilyMembership,
+) -> MemberProfileResponse:
+    """Safe in-house profile for a claimed or unclaimed family place."""
+
+    nodes = filter_visible_nodes(nodes, membership)
+    index = node_index(nodes)
+    viewer_node = index.get(membership.node_id)
+    branch = branch_of(node, index)
+    claimant = _claimed_user(node)
+    claimant_membership = (
+        membership_for_tree(claimant, node.tree_id) if claimant is not None else None
+    )
+    scope_ids = post_branch_scope_ids(nodes, membership)
+    shared_posts: list[FamilyPost] = []
+    shared_count = 0
+    active_stories = 0
+    if claimant is not None:
+        count_stmt = select(func.count(FamilyPost.id)).where(
+            FamilyPost.tree_id == node.tree_id,
+            FamilyPost.author_user_id == claimant.id,
+        )
+        posts_stmt = select(FamilyPost).where(
+            FamilyPost.tree_id == node.tree_id,
+            FamilyPost.author_user_id == claimant.id,
+        )
+        if scope_ids is not None:
+            count_stmt = count_stmt.where(FamilyPost.branch_node_id.in_(scope_ids))
+            posts_stmt = posts_stmt.where(FamilyPost.branch_node_id.in_(scope_ids))
+        shared_count = int(db.scalar(count_stmt) or 0)
+        shared_posts = list(
+            db.scalars(
+                posts_stmt.options(
+                    joinedload(FamilyPost.author),
+                    joinedload(FamilyPost.branch_node),
+                    selectinload(FamilyPost.media),
+                    selectinload(FamilyPost.reactions),
+                    selectinload(FamilyPost.comments).joinedload(StoryComment.user),
+                )
+                .order_by(FamilyPost.created_at.desc(), FamilyPost.id.desc())
+                .limit(6)
+            ).all()
+        )
+        active_stories = int(
+            db.scalar(
+                select(func.count(FamilyStory.id)).where(
+                    FamilyStory.tree_id == node.tree_id,
+                    FamilyStory.author_user_id == claimant.id,
+                    FamilyStory.expires_at > utcnow(),
+                )
+            )
+            or 0
+        )
+
+    relationship = (
+        kinship.relationship_to(viewer_node, node, nodes)
+        if viewer_node is not None and node.id in index
+        else None
+    )
+    return MemberProfileResponse(
+        tree_id=tree.id,
+        tree_name=tree.name,
+        tree_slug=tree.slug,
+        tree_visibility=tree.visibility,
+        cover_theme=tree.cover_theme,
+        node=node_brief(node),
+        branch=node_brief(branch) if branch is not None else None,
+        relationship=relationship,
+        life_story=node.life_story,
+        claimed=claimant is not None,
+        member_user_id=claimant.id if claimant is not None else None,
+        role=claimant_membership.role if claimant_membership is not None else None,
+        joined_at=(
+            claimant_membership.joined_at
+            if claimant_membership is not None
+            else None
+        ),
+        hometown=claimant.hometown if claimant is not None else None,
+        bio=claimant.bio if claimant is not None else None,
+        is_you=bool(membership.node_id == node.id),
+        viewer_can_manage=can_manage_node(membership, node),
+        stats=MemberProfileStats(
+            shared_posts=shared_count,
+            active_stories=active_stories,
+        ),
+        recent_posts=[
+            post_payload(post, viewer, membership) for post in shared_posts
+        ],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Invites & vouches
 # ---------------------------------------------------------------------------
@@ -765,25 +919,25 @@ def vouch_request_payload(
 ) -> VouchRequestRead:
     index = node_index(nodes)
     tree_id = request.tree_id
-    has_anchor = False
+    has_keeper = False
     for approval in request.approvals:
         voter_membership = membership_for_tree(approval.voucher, tree_id)
-        voter_node = (
-            index.get(voter_membership.node_id)
-            if voter_membership is not None
-            else None
-        )
-        if voter_membership is not None and (
-            voter_membership.role == UserRole.TREE_ADMIN
-            or is_branch_relative(voter_node, request.claimed_node, nodes)
+        if (
+            voter_membership is not None
+            and voter_membership.role == UserRole.TREE_ADMIN
         ):
-            has_anchor = True
+            has_keeper = True
             break
 
     viewer_has_vouched = any(
         approval.voucher_user_id == viewer.id for approval in request.approvals
     )
     viewer_membership = membership_for_tree(viewer, tree_id)
+    viewer_visible_ids = (
+        visible_node_ids(nodes, viewer_membership)
+        if viewer_membership is not None
+        else set()
+    )
     claimant_node = None
     claimant = request.claimant
     claimant_membership = membership_for_tree(claimant, tree_id)
@@ -792,6 +946,7 @@ def vouch_request_payload(
         and claimant_membership.node_id in index
     ):
         claimant_node = node_brief(index[claimant_membership.node_id])
+    scope_anchor = branch_scope_for_node(request.claimed_node, nodes)
 
     return VouchRequestRead(
         id=request.id,
@@ -807,13 +962,16 @@ def vouch_request_payload(
         approvals=[
             _approval_summary(approval, tree_id) for approval in request.approvals
         ],
-        has_anchor_vouch=has_anchor,
+        has_anchor_vouch=has_keeper,
+        has_keeper_vouch=has_keeper,
+        access_branch=node_brief(scope_anchor),
         viewer_has_vouched=viewer_has_vouched,
         can_vouch=(
             request.status == VouchStatus.PENDING
             and claimant.id != viewer.id
             and not viewer_has_vouched
             and viewer_membership is not None
+            and request.claimed_node.id in viewer_visible_ids
         ),
         created_at=request.created_at,
         decided_at=request.decided_at,
@@ -821,7 +979,9 @@ def vouch_request_payload(
 
 
 def lobby_status_payload(
-    user: User, request: VouchRequest | None
+    user: User,
+    request: VouchRequest | None,
+    nodes: list[FamilyNode] | None = None,
 ) -> LobbyStatusResponse:
     if user.status.value == "rejected":
         return LobbyStatusResponse(
@@ -842,21 +1002,41 @@ def lobby_status_payload(
         )
     approvals = request.approvals
     remaining = max(0, 2 - len(approvals))
-    message = (
-        "Your request has been approved. Welcome to the family."
-        if request.status == VouchStatus.APPROVED
-        and user.status.value == "active"
-        else (
-            f"Waiting for {remaining} family vouch{'es' if remaining != 1 else ''}. "
-            "A relative and a gatekeeper review every applicant."
-            if remaining
-            else "Your approvals are recorded. A branch relative or tree admin must anchor the final vouch."
+    keeper_vouched = any(
+        (voter_membership := membership_for_tree(approval.voucher, request.tree_id))
+        is not None
+        and voter_membership.role == UserRole.TREE_ADMIN
+        for approval in approvals
+    )
+    if request.status == VouchStatus.APPROVED and user.status.value == "active":
+        message = "Your request has been approved. Welcome to the family."
+    elif remaining:
+        if keeper_vouched:
+            message = (
+                f"Waiting for {remaining} more family "
+                f"vouch{'es' if remaining != 1 else ''}. The house keeper has approved."
+            )
+        else:
+            message = (
+                f"Waiting for {remaining} family "
+                f"vouch{'es' if remaining != 1 else ''}. "
+                "The house keeper and one other family member must both approve."
+            )
+    elif not keeper_vouched:
+        message = (
+            "Two family approvals are recorded. The house keeper must still "
+            "approve before membership activates."
         )
+    else:
+        message = "Approvals are complete. Your membership is being activated."
+    scope_anchor = (
+        branch_scope_for_node(request.claimed_node, nodes) if nodes else None
     )
     return LobbyStatusResponse(
         status="pending_vouch",
         request_id=request.id,
         claimed_node=node_brief(request.claimed_node),
+        access_branch=node_brief(scope_anchor) if scope_anchor is not None else None,
         submitted_at=request.created_at,
         approvals_required=2,
         approvals_count=len(approvals),

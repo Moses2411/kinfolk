@@ -38,6 +38,7 @@ export interface MembershipRead {
   cover_theme: string;
   role: "tree_admin" | "member";
   node: NodeBrief | null;
+  access_branch: NodeBrief | null;
   joined_at: string;
 }
 
@@ -119,8 +120,9 @@ export interface BranchActivity {
 
 export interface StoryNode {
   node_id: number;
-  post_count: number;
-  latest_post_at: string;
+  story_count: number;
+  latest_story_at: string;
+  expires_at: string;
 }
 
 export interface TreePayload {
@@ -147,6 +149,8 @@ export interface TreePayload {
   viewer_role: "tree_admin" | "member" | null;
   viewer_is_admin: boolean;
   viewer_can_manage_settings: boolean;
+  viewer_access_branch: NodeBrief | null;
+  viewer_has_full_access: boolean;
 }
 
 export interface PostRead {
@@ -159,6 +163,7 @@ export interface PostRead {
   author_name: string;
   author_role: Role;
   author_photo_url: string | null;
+  author_node_id: number | null;
   branch_node_id: number | null;
   branch_name: string | null;
   media: MediaRead[];
@@ -181,6 +186,7 @@ export interface HomePostRead {
   author_name: string;
   author_role: Role;
   author_photo_url: string | null;
+  author_node_id: number | null;
   branch_name: string | null;
   media: MediaRead[];
   created_at: string;
@@ -247,6 +253,8 @@ export interface DirectoryFamilyCard {
   legacy_rank: number;
   is_following: boolean;
   viewer_is_member: boolean;
+  viewer_can_join: boolean;
+  viewer_request_pending: boolean;
 }
 
 export interface FamilyDirectoryResponse {
@@ -259,6 +267,18 @@ export interface FamilyDirectoryResponse {
 
 export interface FollowingResponse {
   items: DirectoryFamilyCard[];
+}
+
+export interface FamilyFollowerRead {
+  user_id: number;
+  full_name: string;
+  photo_thumb_url: string | null;
+  followed_at: string;
+}
+
+export interface FamilyFollowersResponse {
+  items: FamilyFollowerRead[];
+  total: number;
 }
 
 export interface AtlasStats {
@@ -352,6 +372,8 @@ export interface VouchRequest {
   approvals_count: number;
   approvals: ApprovalSummary[];
   has_anchor_vouch: boolean;
+  has_keeper_vouch: boolean;
+  access_branch: NodeBrief | null;
   viewer_has_vouched: boolean;
   can_vouch: boolean;
   created_at: string;
@@ -422,6 +444,7 @@ export interface PublicStory {
   author_id: number | null;
   author_name: string;
   author_photo_url: string | null;
+  author_node_id?: number | null;
   branch_name: string | null;
   media: MediaRead[];
   created_at: string;
@@ -457,10 +480,38 @@ export interface NodeDetail {
   can_add_child: boolean;
 }
 
+export interface MemberProfileStats {
+  shared_posts: number;
+  active_stories: number;
+}
+
+export interface MemberProfile {
+  tree_id: number;
+  tree_name: string;
+  tree_slug: string;
+  tree_visibility: Visibility;
+  cover_theme: string;
+  node: NodeBrief;
+  branch: NodeBrief | null;
+  relationship: string | null;
+  life_story: string | null;
+  claimed: boolean;
+  member_user_id: number | null;
+  role: Role | null;
+  joined_at: string | null;
+  hometown: string | null;
+  bio: string | null;
+  is_you: boolean;
+  viewer_can_manage: boolean;
+  stats: MemberProfileStats;
+  recent_posts: PostRead[];
+}
+
 export interface LobbyStatus {
   status: "pending_vouch" | "active" | "rejected" | "none";
   request_id: number | null;
   claimed_node: NodeBrief | null;
+  access_branch: NodeBrief | null;
   submitted_at: string | null;
   message: string;
   approvals_required: number;

@@ -9,7 +9,6 @@ import { api } from "../lib/api";
 import type { AtlasHighlights, DirectoryFamilyCard } from "../lib/types";
 import {
   CommentIcon,
-  HeartIcon,
   PlusIcon,
   ShareIcon,
   SparkIcon,
@@ -158,7 +157,7 @@ export function LandingPage() {
                 </div>
                 <div className="lp-post__actions">
                   <span>
-                    <HeartIcon size={17} /> {heroStory?.reactions ?? 12}
+                    <span aria-hidden="true" className="emoji-sign">🌳</span> {heroStory?.reactions ?? 12}
                   </span>
                   <span>
                     <CommentIcon size={17} /> {heroStory?.comments_count ?? 3}
@@ -280,7 +279,7 @@ export function LandingPage() {
                       <span>{timeAgo(story.created_at)}</span>
                       <span className="story-card__counts">
                         <span>
-                          <HeartIcon size={14} /> {story.reactions}
+                          <span aria-hidden="true" className="emoji-sign">🌳</span> {story.reactions}
                         </span>
                         <span>
                           <CommentIcon size={14} /> {story.comments_count}

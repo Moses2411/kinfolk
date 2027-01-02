@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { CheckIcon } from "./icons";
-import { generationPosition, initials, lifespan } from "../lib/format";
+import { generationPosition, isElderly, lifespan, personEmoji } from "../lib/format";
 import type { PublicTreeNode, PublicTreePayload } from "../lib/types";
 
 const VISIBLE_PER_GENERATION = 6;
@@ -78,7 +78,7 @@ export function PublicLineage({ tree }: { tree: PublicTreePayload }) {
                       {node.photo_thumb_url ? (
                         <img src={node.photo_thumb_url} alt="" loading="lazy" />
                       ) : (
-                        initials(node.full_name)
+                        <span aria-hidden="true">{personEmoji(node.gender, isElderly(node))}</span>
                       )}
                     </span>
                     <div className="lineage-person__body">

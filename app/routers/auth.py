@@ -838,7 +838,14 @@ def lobby_status(user: Viewer, db: DbSession) -> LobbyStatusResponse:
         .order_by(VouchRequest.created_at.desc(), VouchRequest.id.desc())
         .limit(1)
     )
-    return lobby_status_payload(user, request)
+    nodes: list[FamilyNode] = []
+    if request is not None:
+        nodes = list(
+            db.scalars(
+                select(FamilyNode).where(FamilyNode.tree_id == request.tree_id)
+            ).all()
+        )
+    return lobby_status_payload(user, request, nodes)
 
 
 @router.post("/logout", response_model=MessageResponse)

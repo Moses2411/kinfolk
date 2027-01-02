@@ -71,3 +71,22 @@ export function bodySnippet(body: string, length = 220): string {
   const flat = body.replace(/\s+/g, " ").trim();
   return flat.length > length ? flat.slice(0, length).trimEnd() + "…" : flat;
 }
+
+export function isElderly(node: {
+  death_year?: number | null;
+  birth_year?: number | null;
+  generation: number;
+}): boolean {
+  if (node.death_year) return true;
+  if (node.birth_year) return new Date().getFullYear() - node.birth_year >= 65;
+  return node.generation === 0;
+}
+
+/** Standard emoji shown on the family tree when a member has no profile photo. */
+export function personEmoji(
+  gender: string | null | undefined,
+  elderly: boolean
+): string {
+  if (elderly) return gender === "female" ? "👵" : "👴";
+  return gender === "female" ? "👩" : "👨";
+}

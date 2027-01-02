@@ -140,7 +140,7 @@ export function FoundHouseModal({ onClose, onCreated }: FoundHouseModalProps) {
           </div>
           <div className="field">
             <label>Origin story (optional)</label>
-            <textarea className="textarea" value={form.origin_story} onChange={(e) => update("origin_story", e.target.value)} placeholder="How did this family begin?" />
+            <textarea className="textarea" value={form.origin_story} onChange={(e) => update("origin_story", e.target.value)} placeholder="A short note about your family" />
           </div>
           <div className="field">
             <label>Cover mood</label>

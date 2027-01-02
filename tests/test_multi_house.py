@@ -174,6 +174,7 @@ def test_active_member_joins_public_house_by_vouch_and_home_merges_families(clie
     status = client.get("/api/auth/lobby-status", headers=auth(founder_token)).json()
     assert status["status"] == "pending_vouch"
     assert status["request_id"] == request_id
+    assert status["access_branch"]["id"] == target["id"]
     profile = client.get(
         f"/api/discover/families/{PRIMARY_SLUG}", headers=auth(founder_token)
     ).json()
@@ -209,12 +210,35 @@ def test_active_member_joins_public_house_by_vouch_and_home_merges_families(clie
     )
     assert joined["node"]["id"] == target["id"]
     assert joined["role"] == "member"
+    assert joined["access_branch"]["id"] == target["id"]
+
+    # Joined at Alice (generation 1) scopes this membership to Alice's branch.
+    scoped_tree = client.get(
+        "/api/tree", headers={**auth(founder_token), "X-House": PRIMARY_SLUG}
+    ).json()
+    assert scoped_tree["viewer_access_branch"]["id"] == target["id"]
+    assert scoped_tree["viewer_has_full_access"] is False
+    assert {node["full_name"] for node in scoped_tree["nodes"]} == {"Alice", "Shalva"}
+
+    # A branch post makes the primary house appear in the merged family feed.
+    branch_post = client.post(
+        "/api/feed/posts",
+        json={
+            "title": "Alice branch note",
+            "body": "Visible to the Alice branch.",
+            "category": "update",
+            "visibility": "private",
+            "branch_node_id": target["id"],
+        },
+        headers=auth(admin),
+    )
+    assert branch_post.status_code == 201, branch_post.text
 
     home = client.get("/api/feed/home", headers=auth(founder_token)).json()
-    family_tree_ids = {
-        item["tree_id"] for item in home["items"] if item["source"] == "family"
-    }
+    family_items = [item for item in home["items"] if item["source"] == "family"]
+    family_tree_ids = {item["tree_id"] for item in family_items}
     assert {founded["tree_id"], tree["tree_id"]}.issubset(family_tree_ids)
+    assert "Alice branch note" in [item["title"] for item in family_items]
 
 
 def test_rejected_join_request_keeps_existing_member_active(client):

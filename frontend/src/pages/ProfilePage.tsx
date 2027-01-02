@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Avatar } from "../components/Avatar";
 import { FoundHouseModal } from "../components/FoundHouseModal";
-import { HouseCard, houseCrest } from "../components/HouseCard";
+import { houseCrest } from "../components/HouseCard";
+import { Modal } from "../components/Modal";
 import { PostCard } from "../components/PostCard";
 import { useToast } from "../components/Toast";
-import { HeartIcon, PlusIcon, ShieldIcon, SparkIcon } from "../components/icons";
+import { PlusIcon, ShieldIcon, SparkIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type {
@@ -31,6 +32,7 @@ export function ProfilePage() {
   const [followingLoading, setFollowingLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [founding, setFounding] = useState(false);
+  const [listModal, setListModal] = useState<"houses" | "following" | null>(null);
 
   const memberships = user?.memberships ?? [];
   const activeMembership =
@@ -218,15 +220,19 @@ export function ProfilePage() {
           <p className="profile-head__meta small muted">{metaItems.join(" · ")}</p>
           {user.bio && <p className="profile-head__bio">{user.bio}</p>}
           <div className="profile-head__stats">
-            <span>
+            <button
+              type="button"
+              className="profile-stat"
+              onClick={() => document.getElementById("profile-posts")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            >
               <b>{posts.length}</b> posts
-            </span>
-            <span>
+            </button>
+            <button type="button" className="profile-stat" onClick={() => setListModal("houses")}>
               <b>{memberships.length}</b> houses
-            </span>
-            <span>
+            </button>
+            <button type="button" className="profile-stat" onClick={() => setListModal("following")}>
               <b>{following.length}</b> following
-            </span>
+            </button>
           </div>
         </div>
 
@@ -339,47 +345,10 @@ export function ProfilePage() {
         </section>
       )}
 
-      {isActive && (
-        <section className="profile-section">
-          <div className="profile-section__head">
-            <h2>Following</h2>
-            <Link to="/atlas" className="btn btn--ghost btn--sm">
-              Find families
-            </Link>
-          </div>
-          {followingLoading ? (
-            <div className="house-grid house-grid--shelf">
-              {[0, 1, 2].map((item) => (
-                <div className="skeleton" style={{ height: 220, borderRadius: 12 }} key={item} />
-              ))}
-            </div>
-          ) : following.length === 0 ? (
-            <div className="inline-empty">
-              <span className="inline-empty__icon">
-                <HeartIcon size={18} />
-              </span>
-              <div>
-                <b>Not following any houses yet</b>
-                <p className="small muted">
-                  Follow families to see their public posts in your feed.
-                </p>
-              </div>
-              <Link to="/atlas" className="btn btn--primary btn--sm">
-                Explore
-              </Link>
-            </div>
-          ) : (
-            <div className="house-grid house-grid--shelf">
-              {following.map((card) => (
-                <HouseCard key={card.id} card={card} onFollow={unfollow} compact />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {/* Following list moved into the "following" stat modal (Instagram-style). */}
 
       {isMember ? (
-        <section className="feed profile-stories">
+        <section className="feed profile-stories" id="profile-posts">
           <div className="profile-section__head">
             <h2>Posts</h2>
             <Link to="/" className="btn btn--ghost btn--sm">
@@ -428,6 +397,97 @@ export function ProfilePage() {
           </div>
         </section>
       ) : null}
+
+      {listModal === "houses" && (
+        <Modal onClose={() => setListModal(null)} labelledBy="profile-houses-title">
+          <div className="modal__head">
+            <p className="eyebrow">Profile</p>
+            <h2 id="profile-houses-title">Houses</h2>
+            <p className="small muted">The family houses you belong to.</p>
+          </div>
+          {memberships.length === 0 ? (
+            <p className="muted">You’re not in a house yet.</p>
+          ) : (
+            <div className="list-modal__items">
+              {memberships.map((membership) => (
+                <button
+                  key={membership.tree_id}
+                  type="button"
+                  className="list-row list-row--action"
+                  onClick={() => {
+                    switchHouse(membership.tree_slug);
+                    setListModal(null);
+                    navigate("/tree");
+                  }}
+                >
+                  <div className={`list-row__crest cover-${membership.cover_theme}`}>{houseCrest(membership.tree_name)}</div>
+                  <div className="list-row__body">
+                    <b>{membership.tree_name}</b>
+                    <span className="small muted">
+                      {membership.role === "tree_admin" ? "Keeper" : "Family member"} · {membership.tree_visibility === "public" ? "Public" : "Private"}
+                    </span>
+                  </div>
+                  <span className="small muted">Open</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="modal__actions">
+            {isActive && (
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => { setListModal(null); setFounding(true); }}>
+                <PlusIcon size={15} /> Start a house
+              </button>
+            )}
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setListModal(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
+
+      {listModal === "following" && (
+        <Modal onClose={() => setListModal(null)} labelledBy="profile-following-title">
+          <div className="modal__head">
+            <p className="eyebrow">Profile</p>
+            <h2 id="profile-following-title">Following</h2>
+            <p className="small muted">Houses you follow. Their public posts appear in your feed.</p>
+          </div>
+          {followingLoading ? (
+            <p className="muted">Loading…</p>
+          ) : following.length === 0 ? (
+            <div className="inline-empty">
+              <span className="inline-empty__icon"><span aria-hidden="true" className="emoji-sign emoji-sign--runner">🏃</span></span>
+              <div>
+                <b>Not following any houses yet</b>
+                <p className="small muted">Follow families to see their public posts in your feed.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="list-modal__items">
+              {following.map((card) => (
+                <div key={card.id} className="list-row">
+                  <Link
+                    to={`/families/${card.slug}`}
+                    className="list-row__link"
+                    onClick={() => setListModal(null)}
+                  >
+                    <div className={`list-row__crest cover-${card.cover_theme}`}>{houseCrest(card.name)}</div>
+                    <div className="list-row__body">
+                      <b>{card.name}</b>
+                      <span className="small muted">{card.lives} people · {card.followers} followers</span>
+                    </div>
+                  </Link>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => void unfollow(card)}>
+                    <span aria-hidden="true" className="emoji-sign emoji-sign--runner">🏃</span> Following
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="modal__actions">
+            <Link to="/atlas" className="btn btn--primary btn--sm" onClick={() => setListModal(null)}>Find families</Link>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setListModal(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
 
       {founding && (
         <FoundHouseModal

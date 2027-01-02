@@ -11,13 +11,16 @@ Merges three sources into one social feed:
 from __future__ import annotations
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
+from app.graph import post_branch_scope_ids
 from app.media_service import media_read
 from app.membership import membership_for_tree, user_tree_ids
 from app.presenters import user_photo_url
+from app.relationship_labels import display_author_name
 from app.models import (
     FamilyFollow,
+    FamilyNode,
     FamilyPost,
     FamilyTree,
     FamilyVisibility,
@@ -76,9 +79,18 @@ def _home_payload(
         category=post.category,
         visibility=post.visibility,
         author_id=post.author_user_id,
-        author_name=author.full_name if author else "KinFolk",
+        author_name=display_author_name(
+            viewer,
+            author,
+            post.tree_id,
+            object_session(post),
+            author.full_name if author else "KinFolk",
+        ),
         author_role=author_role,
         author_photo_url=user_photo_url(author, post.tree_id),
+        author_node_id=(
+            author_membership.node_id if author_membership is not None else None
+        ),
         branch_name=post.branch_node.full_name if post.branch_node else None,
         media=[media_read(asset) for asset in post.media],
         created_at=post.created_at,
@@ -120,10 +132,27 @@ def build_home_feed(
 
     # 1. Own family posts across every house the member belongs to ----------
     if member_tree_ids:
-        for post in _load(
-            db, select(FamilyPost).where(FamilyPost.tree_id.in_(member_tree_ids))
-        ):
-            candidates[post.id] = post
+        nodes_by_tree: dict[int, list[FamilyNode]] = {
+            tree_id: []
+            for tree_id in member_tree_ids
+        }
+        for node in db.scalars(
+            select(FamilyNode).where(FamilyNode.tree_id.in_(member_tree_ids))
+        ).all():
+            nodes_by_tree.setdefault(node.tree_id, []).append(node)
+        for membership in user.memberships:
+            if membership.tree_id not in member_tree_ids:
+                continue
+            stmt = select(FamilyPost).where(
+                FamilyPost.tree_id == membership.tree_id
+            )
+            scope_ids = post_branch_scope_ids(
+                nodes_by_tree.get(membership.tree_id, []), membership
+            )
+            if scope_ids is not None:
+                stmt = stmt.where(FamilyPost.branch_node_id.in_(scope_ids))
+            for post in _load(db, stmt):
+                candidates[post.id] = post
 
     # 2. Public stories from followed houses ---------------------------------
     following_ids = followed - member_tree_ids

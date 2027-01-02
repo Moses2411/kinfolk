@@ -13,6 +13,7 @@ import {
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { timeAgo } from "../lib/format";
+import { applyColorMode, getColorMode, type ColorMode } from "../lib/theme";
 import type {
   ModerationActionResponse,
   ModerationListResponse,
@@ -32,7 +33,7 @@ const THEMES = [
   { value: "plum", label: "Plum" },
 ];
 
-type Tab = "profile" | "account" | "house" | "moderation";
+type Tab = "profile" | "appearance" | "account" | "house" | "moderation";
 type ModerationFilter = "open" | "all";
 
 export function SettingsPage() {
@@ -49,12 +50,14 @@ export function SettingsPage() {
   const isPlatformAdmin = !!user?.is_platform_admin;
   const allowedTabs: Tab[] = [
     "profile",
+    "appearance",
     "account",
     ...(isAdmin ? (["house"] as Tab[]) : []),
     ...(isPlatformAdmin ? (["moderation"] as Tab[]) : []),
   ];
   const initialTab: Tab = allowedTabs.includes(tabParam as Tab) ? (tabParam as Tab) : "profile";
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [colorMode, setColorMode] = useState<ColorMode>(() => getColorMode());
 
   const [profile, setProfile] = useState({
     full_name: user?.full_name ?? "",
@@ -69,6 +72,7 @@ export function SettingsPage() {
 
   const [house, setHouse] = useState({
     name: "",
+    description: "",
     hometown: "",
     founded_year: "",
     motto: "",
@@ -94,6 +98,7 @@ export function SettingsPage() {
       .then((tree) =>
         setHouse({
           name: tree.name,
+          description: tree.description ?? "",
           hometown: tree.hometown ?? "",
           founded_year: tree.founded_year ? String(tree.founded_year) : "",
           motto: tree.motto ?? "",
@@ -181,6 +186,7 @@ export function SettingsPage() {
         method: "PATCH",
         body: {
           name: house.name,
+          description: house.description || null,
           hometown: house.hometown || null,
           founded_year: house.founded_year ? Number(house.founded_year) : null,
           motto: house.motto || null,
@@ -191,6 +197,7 @@ export function SettingsPage() {
       });
       setHouse({
         name: tree.name,
+        description: tree.description ?? "",
         hometown: tree.hometown ?? "",
         founded_year: tree.founded_year ? String(tree.founded_year) : "",
         motto: tree.motto ?? "",
@@ -232,6 +239,9 @@ export function SettingsPage() {
         <nav className="settings-nav" aria-label="Settings sections">
           <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => selectTab("profile")}>
             Profile
+          </button>
+          <button type="button" className={tab === "appearance" ? "active" : ""} onClick={() => selectTab("appearance")}>
+            Appearance
           </button>
           <button type="button" className={tab === "account" ? "active" : ""} onClick={() => selectTab("account")}>
             Account &amp; security
@@ -284,7 +294,7 @@ export function SettingsPage() {
                   className="input"
                   value={profile.hometown}
                   onChange={(event) => setProfile((prev) => ({ ...prev, hometown: event.target.value }))}
-                  placeholder="Where your story begins"
+                  placeholder="A short bio"
                   autoComplete="address-level2"
                 />
               </div>
@@ -304,6 +314,48 @@ export function SettingsPage() {
                 {saving ? "Saving…" : "Save profile"}
               </button>
             </form>
+          )}
+
+          {tab === "appearance" && (
+            <section className="card settings-card">
+              <div className="section-head">
+                <div>
+                  <p className="eyebrow">Display</p>
+                  <h2>Appearance</h2>
+                </div>
+              </div>
+              <p className="muted small settings-card__lede">
+                Choose how Kinfolk looks on this device. Your choice stays saved here.
+              </p>
+              <fieldset className="fieldset">
+                <legend>Color mode</legend>
+                <div className="color-mode-picker">
+                  {([
+                    { value: "light", label: "Light", note: "Bright surfaces, dark text", icon: "☀️" },
+                    { value: "dark", label: "Dark", note: "Dark surfaces, light text", icon: "🌙" },
+                  ] as const).map((option) => (
+                    <button
+                      type="button"
+                      key={option.value}
+                      className={`color-mode-option ${colorMode === option.value ? "active" : ""}`}
+                      onClick={() => {
+                        setColorMode(option.value);
+                        applyColorMode(option.value);
+                        push(`${option.label} mode enabled.`);
+                      }}
+                      aria-pressed={colorMode === option.value}
+                    >
+                      <span className="color-mode-option__icon" aria-hidden="true">{option.icon}</span>
+                      <span className="color-mode-option__copy">
+                        <b>{option.label}</b>
+                        <small>{option.note}</small>
+                      </span>
+                      {colorMode === option.value && <CheckIcon size={16} />}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            </section>
           )}
 
           {tab === "account" && (
@@ -443,6 +495,17 @@ export function SettingsPage() {
                   required
                 />
               </div>
+              <div className="field">
+                <label htmlFor="house-description">Short description</label>
+                <textarea
+                  id="house-description"
+                  className="textarea"
+                  value={house.description}
+                  onChange={(event) => setHouse((prev) => ({ ...prev, description: event.target.value }))}
+                  placeholder="A short description of your family"
+                  maxLength={600}
+                />
+              </div>
               <div className="form-grid">
                 <div className="field">
                   <label htmlFor="house-hometown">Hometown</label>
@@ -477,7 +540,7 @@ export function SettingsPage() {
                 />
               </div>
               <div className="field">
-                <label htmlFor="house-origin">Origin story</label>
+                <label htmlFor="house-origin">Family history</label>
                 <textarea
                   id="house-origin"
                   className="textarea textarea--tall"

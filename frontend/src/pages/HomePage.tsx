@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Avatar } from "../components/Avatar";
 import { Composer } from "../components/Composer";
+import { FamilyProfileEditor } from "../components/FamilyProfileEditor";
 import { FoundHouseModal } from "../components/FoundHouseModal";
 import { HouseCard, houseCrest } from "../components/HouseCard";
 import { InviteModal } from "../components/InviteModal";
@@ -31,6 +32,7 @@ export function HomePage() {
   const [founding, setFounding] = useState(false);
   const [composing, setComposing] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
 
   const [tree, setTree] = useState<TreePayload | null>(null);
   const [posts, setPosts] = useState<HomePostRead[]>([]);
@@ -190,19 +192,23 @@ export function HomePage() {
           {isMember && tree && <StoryTray tree={tree} />}
 
           {isMember && tree ? (
-            <button type="button" className="composer-trigger" onClick={() => setComposing(true)}>
-              <Avatar
-                name={user!.full_name}
-                photoUrl={
-                  tree.nodes.find((node) => node.is_you)?.photo_thumb_url ??
-                  user!.node?.photo_thumb_url
-                }
-              />
-              <span className="composer-trigger__text">What’s on your mind, {firstName}?</span>
-              <span className="btn btn--primary btn--sm" aria-hidden="true">
-                Post
-              </span>
-            </button>
+            <div className="composer-trigger">
+              <Link to="/profile" aria-label="View your profile" className="composer-trigger__avatar">
+                <Avatar
+                  name={user!.full_name}
+                  photoUrl={
+                    tree.nodes.find((node) => node.is_you)?.photo_thumb_url ??
+                    user!.node?.photo_thumb_url
+                  }
+                />
+              </Link>
+              <button type="button" className="composer-trigger__textbtn" onClick={() => setComposing(true)}>
+                <span className="composer-trigger__text">What's on your mind, {firstName}?</span>
+                <span className="btn btn--primary btn--sm" aria-hidden="true">
+                  Post
+                </span>
+              </button>
+            </div>
           ) : (
             <section className="home-banner">
               <div className="home-banner__copy">
@@ -301,6 +307,11 @@ export function HomePage() {
                   {tree.hometown || "Family house"}
                   {tree.founded_year ? ` · Est. ${tree.founded_year}` : ""}
                 </p>
+                {!tree.viewer_has_full_access && tree.viewer_access_branch && (
+                  <p className="small muted house-mini__scope">
+                    Branch access: {tree.viewer_access_branch.full_name} and descendants
+                  </p>
+                )}
                 <div className="house-mini__stats">
                   <span>
                     <b>{tree.stats.generations}</b> generations
@@ -312,6 +323,15 @@ export function HomePage() {
                     <b>{tree.stats.branches}</b> branches
                   </span>
                 </div>
+                {tree.viewer_is_admin && (
+                  <button
+                    type="button"
+                    className="btn btn--subtle btn--sm btn--block house-mini__edit"
+                    onClick={() => setEditingProfile(true)}
+                  >
+                    Edit family profile
+                  </button>
+                )}
                 <div className="house-mini__actions">
                   <Link to="/tree" className="btn btn--primary btn--sm">
                     Open tree
@@ -409,6 +429,14 @@ export function HomePage() {
 
       {showInvite && tree && (
         <InviteModal tree={tree} onClose={() => setShowInvite(false)} onChanged={loadTree} />
+      )}
+
+      {editingProfile && tree && tree.viewer_is_admin && (
+        <FamilyProfileEditor
+          tree={tree}
+          onClose={() => setEditingProfile(false)}
+          onSaved={(updated) => setTree(updated)}
+        />
       )}
     </div>
   );

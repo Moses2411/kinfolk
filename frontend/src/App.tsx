@@ -12,6 +12,7 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { HomePage } from "./pages/HomePage";
 import { LandingPage } from "./pages/LandingPage";
 import { LobbyPage } from "./pages/LobbyPage";
+import { MemberProfilePage } from "./pages/MemberProfilePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
@@ -115,6 +116,7 @@ export default function App() {
 
           {/* Active members of a family house */}
           <Route path="/tree" element={<RequireMember><Shell><TreePage /></Shell></RequireMember>} />
+          <Route path="/members/:nodeId" element={<RequireMember><Shell><MemberProfilePage /></Shell></RequireMember>} />
 
           <Route path="*" element={<Shell><NotFoundPage /></Shell>} />
         </Routes>

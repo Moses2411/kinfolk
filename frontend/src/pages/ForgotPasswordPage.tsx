@@ -31,7 +31,7 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthLayout
-      asideTitle="Lost the key to your family house?"
+      asideTitle="Reset your password"
       asideLede="It happens to the best of us. Tell us where to send a reset link and you will be back among your stories in a minute. For your safety, every other device will be signed out."
       marks={["Secure single-use link", "Expires in 30 minutes", "Signs out old sessions"]}
     >

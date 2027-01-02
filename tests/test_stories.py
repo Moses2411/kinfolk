@@ -66,7 +66,7 @@ def test_story_photo_caption_house_visibility_and_deletion(client, session_facto
     listing = client.get("/api/stories", headers=auth(alice_token))
     assert listing.status_code == 200, listing.text
     item = next(entry for entry in listing.json()["items"] if entry["id"] == story["id"])
-    assert item["author_name"] == "Moses"
+    assert item["author_name"] == "brother Moses"
     assert item["is_mine"] is False
     assert item["can_delete"] is False
     denied = client.delete(f"/api/stories/{story['id']}", headers=auth(alice_token))

@@ -42,11 +42,22 @@ class HouseContext:
     def is_admin(self) -> bool:
         return self.membership.role == UserRole.TREE_ADMIN
 
+    @property
+    def access_branch_id(self) -> int | None:
+        return self.membership.access_branch_id
+
+    @property
+    def has_full_house_access(self) -> bool:
+        return self.is_admin or self.membership.access_branch_id is None
+
 
 def load_user_memberships(
     db: Session, user: User, *, include_nodes: bool = False
 ) -> list[FamilyMembership]:
-    options = [joinedload(FamilyMembership.tree)]
+    options = [
+        joinedload(FamilyMembership.tree),
+        joinedload(FamilyMembership.access_branch),
+    ]
     if include_nodes:
         options.append(joinedload(FamilyMembership.node))
     return list(
@@ -170,6 +181,7 @@ def add_membership(
     role: UserRole = UserRole.MEMBER,
     *,
     tree: FamilyTree | None = None,
+    access_branch_id: int | None = None,
 ) -> FamilyMembership:
     """Create a house membership and sync legacy primary fields if needed."""
 
@@ -180,6 +192,7 @@ def add_membership(
         tree_id=node.tree_id,
         node_id=node.id,
         role=role,
+        access_branch_id=access_branch_id,
         joined_at=utcnow(),
     )
     db.add(membership)

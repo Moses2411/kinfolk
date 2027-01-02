@@ -196,6 +196,7 @@ class FamilyNode(Base):
     # Multi-house membership is the source of truth for who owns this place.
     claim_membership: Mapped[FamilyMembership | None] = relationship(
         back_populates="node",
+        foreign_keys="FamilyMembership.node_id",
         uselist=False,
         lazy="selectin",
         cascade="all, delete",
@@ -302,13 +303,23 @@ class FamilyMembership(Base):
     role: Mapped[UserRole] = mapped_column(
         enum_type(UserRole), default=UserRole.MEMBER, nullable=False
     )
+    # Branch-scoped memberships (for example public Explore join requests) see
+    # only this anchor node and its descendants. None means full-house access.
+    access_branch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("family_nodes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     joined_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
     user: Mapped[User] = relationship(back_populates="memberships", lazy="joined")
     tree: Mapped[FamilyTree] = relationship(lazy="joined")
-    node: Mapped[FamilyNode] = relationship(back_populates="claim_membership")
+    node: Mapped[FamilyNode] = relationship(
+        back_populates="claim_membership", foreign_keys=[node_id]
+    )
+    access_branch: Mapped[FamilyNode | None] = relationship(
+        foreign_keys=[access_branch_id], lazy="joined"
+    )
 
 
 class InviteToken(Base):

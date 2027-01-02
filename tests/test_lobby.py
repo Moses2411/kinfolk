@@ -119,7 +119,7 @@ def test_lobby_is_sandboxed_and_two_vouches_promote(client):
     assert "vouch.recorded" in actions
 
 
-def test_two_non_relative_vouches_need_an_anchor(client):
+def test_two_non_keeper_vouches_still_need_the_keeper(client):
     admin = admin_headers(client)
     tree = get_tree(client, admin)
     alice_token, _ = create_member(
@@ -144,22 +144,26 @@ def test_two_non_relative_vouches_need_an_anchor(client):
             headers=auth(token),
         )
         assert response.status_code == 200, response.text
+        assert response.json()["promoted"] is False
+        assert response.json()["request"]["has_keeper_vouch"] is False
 
     blocked = client.get("/api/feed/posts", headers=auth(applicant_token))
     assert blocked.status_code == 403
     status = client.get("/api/auth/lobby-status", headers=auth(applicant_token)).json()
     assert status["status"] == "pending_vouch"
     assert status["approvals_count"] == 2
-    assert "relative or tree admin" in status["message"]
+    assert "house keeper must still approve" in status["message"]
+    assert status["access_branch"]["full_name"] == "Christiana"
 
-    anchored = client.post(
+    keeper = client.post(
         f"/api/verification/requests/{request_id}/vouch",
-        json={"note": "Gatekeeper confirmation."},
+        json={"note": "Keeper confirmation."},
         headers=auth(admin),
     )
-    assert anchored.status_code == 200, anchored.text
-    assert anchored.json()["promoted"] is True
-    assert anchored.json()["request"]["approvals_count"] == 3
+    assert keeper.status_code == 200, keeper.text
+    assert keeper.json()["promoted"] is True
+    assert keeper.json()["request"]["has_keeper_vouch"] is True
+    assert keeper.json()["request"]["approvals_count"] == 3
 
 
 def test_admin_can_reject_a_lobby_request(client):

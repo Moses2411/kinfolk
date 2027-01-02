@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { FamilyProfileEditor } from "../components/FamilyProfileEditor";
 import { FamilyTree } from "../components/FamilyTree";
 import { InviteModal } from "../components/InviteModal";
 import { NodeDrawer } from "../components/NodeDrawer";
 import { useToast } from "../components/Toast";
-import { CheckIcon, LockIcon, PlusIcon, SettingsIcon, ShieldIcon } from "../components/icons";
+import { CheckIcon, LockIcon, PencilIcon, PlusIcon, SettingsIcon, ShieldIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { MediaRead, TreePayload } from "../lib/types";
@@ -27,6 +28,7 @@ export function TreePage() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [showEditProfile, setShowEditProfile] = useState(false);
   const [progress, setProgress] = useState<Progress>({ invites: 0, myPosts: 0, pendingVouches: 0 });
 
   const load = useCallback((showSpinner = true) => {
@@ -43,6 +45,7 @@ export function TreePage() {
   useEffect(() => {
     setSelected(null);
     setShowInvite(false);
+    setShowEditProfile(false);
     load();
   }, [load]);
 
@@ -144,11 +147,15 @@ export function TreePage() {
       title: "Add your house story",
       body: "Add a motto, hometown or origin story.",
       done: !!(tree.motto || tree.origin_story || tree.description),
-      actionLabel: "Edit house settings",
+      actionLabel: "Edit family profile",
       action: (
-        <Link to="/settings?tab=house" className="btn btn--ghost btn--sm">
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          onClick={() => setShowEditProfile(true)}
+        >
           {tree.motto || tree.origin_story || tree.description ? "Edit" : "Add story"}
-        </Link>
+        </button>
       ),
     },
     {
@@ -218,7 +225,7 @@ export function TreePage() {
             <b>
               {progress.pendingVouches} {progress.pendingVouches === 1 ? "relative is" : "relatives are"} waiting for a vouch.
             </b>
-            <p className="small muted">Two members must approve each request.</p>
+            <p className="small muted">The keeper and one other member must approve each request.</p>
           </div>
           <Link to="/lobby" className="btn btn--primary btn--sm">
             View requests
@@ -262,6 +269,12 @@ export function TreePage() {
             <p className="eyebrow">Family tree</p>
             <h1>{tree.name}</h1>
             {tree.motto && <p className="lineage-hero__motto">“{tree.motto}”</p>}
+            {tree.description && <p className="small muted tree-head__description">{tree.description}</p>}
+            {!tree.viewer_has_full_access && tree.viewer_access_branch && (
+              <p className="tree-scope-label small">
+                Branch access · {tree.viewer_access_branch.full_name} and descendants
+              </p>
+            )}
             {viewerNode && (
               <p className="small muted tree-head__you">
                 You: <b>{viewerNode.full_name}</b>{genLabel ? ` · ${genLabel}` : ""}
@@ -280,9 +293,24 @@ export function TreePage() {
         </div>
 
         <div className="tree-head__actions">
-          <button type="button" className="btn btn--primary" onClick={() => setShowInvite(true)}>
-            <PlusIcon size={16} /> Invite family
-          </button>
+          {tree.viewer_is_admin && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => setShowEditProfile(true)}
+            >
+              <PencilIcon size={16} /> Edit family
+            </button>
+          )}
+          {(tree.viewer_has_full_access || tree.viewer_is_admin) && (
+            <button
+              type="button"
+              className={`btn ${tree.viewer_is_admin ? "btn--ghost" : "btn--primary"}`}
+              onClick={() => setShowInvite(true)}
+            >
+              <PlusIcon size={16} /> Invite family
+            </button>
+          )}
           <Link to="/lobby" className="btn btn--ghost">
             <ShieldIcon size={16} /> Requests
             {progress.pendingVouches > 0 && <span className="badge badge--danger">{progress.pendingVouches}</span>}
@@ -347,6 +375,14 @@ export function TreePage() {
 
       {showInvite && (
         <InviteModal tree={tree} onClose={() => setShowInvite(false)} onChanged={() => load(false)} />
+      )}
+
+      {showEditProfile && tree.viewer_is_admin && (
+        <FamilyProfileEditor
+          tree={tree}
+          onClose={() => setShowEditProfile(false)}
+          onSaved={setTree}
+        />
       )}
     </div>
   );

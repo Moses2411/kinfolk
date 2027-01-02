@@ -18,6 +18,8 @@ from app.schemas import (
     FamilyCreateRequest,
     FamilyCreateResponse,
     FamilyDirectoryResponse,
+    FamilyFollowerRead,
+    FamilyFollowersResponse,
     FamilyProfileResponse,
     FollowActionResponse,
     FollowingResponse,
@@ -81,6 +83,21 @@ def family_public_tree(slug: str, db: DbSession) -> PublicTreePayload:
             status_code=404, detail="This family house is not in the public atlas."
         )
     return tree
+
+
+@router.get("/families/{slug}/followers", response_model=FamilyFollowersResponse)
+def family_followers(
+    slug: str,
+    db: DbSession,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> FamilyFollowersResponse:
+    tree = discover_service.get_public_tree(db, slug)
+    if tree is None:
+        raise HTTPException(
+            status_code=404, detail="This family house is not in the public atlas."
+        )
+    items, total = discover_service.list_followers(db, tree, limit=limit)
+    return FamilyFollowersResponse(items=[FamilyFollowerRead(**item) for item in items], total=total)
 
 
 @router.post("/families/{slug}/follow", response_model=FollowActionResponse)

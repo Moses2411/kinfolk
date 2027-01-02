@@ -78,6 +78,90 @@ def ancestor_ids(nodes: list[FamilyNode], start_id: int) -> set[int]:
     return found
 
 
+def branch_scope_for_node(
+    node: FamilyNode, nodes: list[FamilyNode]
+) -> FamilyNode:
+    """Return the branch anchor that limits access for a join at *node*.
+
+    Generation-2+ places are scoped to their Generation-1 branch. Roots (and
+    branchless places) anchor on themselves so a join never falls back to the
+    unscoped ``access_branch_id = None`` meaning full-house access.
+    """
+
+    branch = branch_of(node, node_index(nodes))
+    return branch or node
+
+
+def membership_has_full_access(membership: FamilyMembership | None) -> bool:
+    return bool(
+        membership is not None
+        and (
+            membership.role == UserRole.TREE_ADMIN
+            or membership.access_branch_id is None
+        )
+    )
+
+
+def visible_node_ids(
+    nodes: list[FamilyNode], membership: FamilyMembership | None
+) -> set[int]:
+    """Nodes this membership may read, edit or interact with."""
+
+    all_ids = {node.id for node in nodes}
+    if membership is None:
+        return set()
+    if membership_has_full_access(membership):
+        return all_ids
+    anchor_id = membership.access_branch_id
+    if anchor_id is None or anchor_id not in all_ids:
+        return {membership.node_id} & all_ids
+    visible = {anchor_id} | descendant_ids(nodes, anchor_id)
+    # Keep the viewer's own claimed place reachable even if legacy data has an
+    # anchor outside its parent chain.
+    if membership.node_id in all_ids:
+        visible.add(membership.node_id)
+    return visible & all_ids
+
+
+def filter_visible_nodes(
+    nodes: list[FamilyNode], membership: FamilyMembership | None
+) -> list[FamilyNode]:
+    visible = visible_node_ids(nodes, membership)
+    return [node for node in nodes if node.id in visible]
+
+
+def post_branch_scope_ids(
+    nodes: list[FamilyNode], membership: FamilyMembership | None
+) -> set[int] | None:
+    """Allowed ``FamilyPost.branch_node_id`` values, or None for no restriction."""
+
+    if membership is None:
+        return set()
+    if membership_has_full_access(membership):
+        return None
+    anchor_id = membership.access_branch_id
+    anchor = next((node for node in nodes if node.id == anchor_id), None)
+    if anchor is None:
+        return set()
+    if anchor.generation == 0:
+        # A root's subtree is the whole house, including branchless posts.
+        return None
+    return visible_node_ids(nodes, membership)
+
+
+def post_visible_to_membership(
+    post_branch_node_id: int | None,
+    nodes: list[FamilyNode],
+    membership: FamilyMembership | None,
+) -> bool:
+    if membership is None:
+        return False
+    scope = post_branch_scope_ids(nodes, membership)
+    if scope is None:
+        return True
+    return post_branch_node_id in scope
+
+
 def can_manage_node(membership: FamilyMembership | None, node: FamilyNode) -> bool:
     if membership is None or membership.tree_id != node.tree_id:
         return False
@@ -110,6 +194,12 @@ def can_invite_node(
         return False
     if membership.role == UserRole.TREE_ADMIN:
         return True
+    # Branch-scoped members cannot create full-house invitations; otherwise a
+    # scoped join could be used to bypass the Join approval flow.
+    if membership.access_branch_id is not None:
+        return False
+    if node.id not in visible_node_ids(nodes, membership):
+        return False
     return node.id in descendant_ids(nodes, membership.node_id)
 
 

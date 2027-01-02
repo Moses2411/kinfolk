@@ -22,7 +22,12 @@ from app.auth import (
 from app.config import get_settings
 from app.database import get_db
 from app.email_service import build_public_url
-from app.graph import can_invite_node, descendant_ids, is_branch_relative
+from app.graph import (
+    branch_scope_for_node,
+    can_invite_node,
+    descendant_ids,
+    visible_node_ids,
+)
 from app.membership import add_membership, membership_for_tree
 from app.models import (
     FamilyMembership,
@@ -72,6 +77,14 @@ def create_invite(
     membership = house.membership
     tree_id = house.tree.id
     nodes = _load_nodes(db, tree_id)
+    if membership.role != UserRole.TREE_ADMIN and membership.access_branch_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Branch-scoped members cannot issue full-house invitations. "
+                "Ask a house keeper to invite this person."
+            ),
+        )
     new_place = payload.new_place_parent_id is not None
     if new_place:
         parent = db.get(FamilyNode, payload.new_place_parent_id)
@@ -221,6 +234,9 @@ def list_invites(house: HouseMember, db: DbSession) -> list[InviteRead]:
     )
     if not house.is_admin:
         query = query.where(InviteToken.created_by_user_id == user.id)
+    if not house.has_full_house_access:
+        visible = visible_node_ids(_load_nodes(db, tree_id), house.membership)
+        query = query.where(InviteToken.family_node_id.in_(visible))
     return [invite_payload(invite) for invite in db.scalars(query).all()]
 
 
@@ -244,6 +260,10 @@ def revoke_invite(
         raise HTTPException(status_code=404, detail="Invitation not found.")
     if not house.is_admin and invite.created_by_user_id != user.id:
         raise HTTPException(status_code=403, detail="You cannot revoke this invitation.")
+    if not house.has_full_house_access:
+        visible = visible_node_ids(_load_nodes(db, tree_id), house.membership)
+        if invite.family_node_id not in visible:
+            raise HTTPException(status_code=404, detail="Invitation not found.")
     if invite.used_at is not None:
         raise HTTPException(status_code=409, detail="This invitation was already used.")
     if invite.revoked_at is not None:
@@ -275,6 +295,7 @@ def list_vouch_requests(
 ) -> list[VouchRequestRead]:
     tree_id = house.tree.id
     user = house.user
+    nodes = _load_nodes(db, tree_id)
     query = (
         select(VouchRequest)
         .where(VouchRequest.tree_id == tree_id)
@@ -286,10 +307,12 @@ def list_vouch_requests(
         .order_by(VouchRequest.created_at.desc())
         .limit(max(1, min(limit, 100)))
     )
+    if not house.has_full_house_access:
+        visible = visible_node_ids(nodes, house.membership)
+        query = query.where(VouchRequest.claimed_node_id.in_(visible))
     if status_filter != "all":
         query = query.where(VouchRequest.status == VouchStatus(status_filter))
     requests = list(db.scalars(query).all())
-    nodes = _load_nodes(db, tree_id)
     return [vouch_request_payload(item, user, nodes) for item in requests]
 
 
@@ -323,6 +346,9 @@ def vouch_for_request(
         raise HTTPException(status_code=400, detail="You cannot vouch for your own request.")
 
     claimed_node = vouch_request.claimed_node
+    nodes = _load_nodes(db, tree_id)
+    if claimed_node.id not in visible_node_ids(nodes, house.membership):
+        raise HTTPException(status_code=404, detail="Lobby request not found.")
     if db.scalar(
         select(FamilyMembership.id).where(FamilyMembership.node_id == claimed_node.id)
     ) is not None:
@@ -352,24 +378,37 @@ def vouch_for_request(
         db.rollback()
         raise HTTPException(status_code=409, detail="You have already vouched for this request.") from None
 
-    nodes = _load_nodes(db, tree_id)
-    node_by_id = {node.id: node for node in nodes}
-    anchored = False
+    valid_approvals: list[VouchApproval] = []
+    keeper_approved = False
     for item in vouch_request.approvals:
         voter_membership = membership_for_tree(item.voucher, tree_id)
         if voter_membership is None:
             continue
-        voter_node = node_by_id.get(voter_membership.node_id)
-        if voter_membership.role == UserRole.TREE_ADMIN or is_branch_relative(
-            voter_node, claimed_node, nodes
-        ):
-            anchored = True
-            break
-    approvals_count = len(vouch_request.approvals)
+        if item.voucher.status != UserStatus.ACTIVE or not item.voucher.is_verified:
+            continue
+        valid_approvals.append(item)
+        if voter_membership.role == UserRole.TREE_ADMIN:
+            keeper_approved = True
+    approvals_count = len(valid_approvals)
+    scope_anchor = branch_scope_for_node(claimed_node, nodes)
     promoted = False
-    message = f"Vouch recorded. {max(0, 2 - approvals_count)} more needed."
+    if approvals_count == 0:
+        message = "Vouch recorded."
+    elif approvals_count < 2:
+        message = (
+            "Vouch recorded. One more family member is needed"
+            + ("" if keeper_approved else ", along with the house keeper")
+            + "."
+        )
+    elif not keeper_approved:
+        message = (
+            "Two approvals are recorded, but the house keeper must approve "
+            "before membership activates."
+        )
+    else:
+        message = "Approvals are complete."
 
-    if approvals_count >= 2 and anchored:
+    if approvals_count >= 2 and keeper_approved:
         claimant = vouch_request.claimant
         conflicting = db.scalar(
             select(FamilyMembership.id).where(
@@ -383,18 +422,20 @@ def vouch_for_request(
                 detail="This family place was claimed by someone else while you were reviewing.",
             )
         had_memberships = bool(claimant.memberships)
-        add_membership(db, claimant, claimed_node, UserRole.MEMBER)
+        add_membership(
+            db,
+            claimant,
+            claimed_node,
+            UserRole.MEMBER,
+            access_branch_id=scope_anchor.id,
+        )
         vouch_request.status = VouchStatus.APPROVED
         vouch_request.decided_at = utcnow()
         vouch_request.decided_by_user_id = user.id
         promoted = True
         message = (
-            f"Welcome home, {claimant.full_name}. Their place is now linked to the tree."
-        )
-    elif approvals_count >= 2:
-        message = (
-            "Two approvals are recorded, but one must come from a tree admin or a "
-            "relative on this branch before membership activates."
+            f"Welcome home, {claimant.full_name}. Their place is now linked to the "
+            f"{scope_anchor.full_name} branch."
         )
 
     record_audit(
@@ -407,7 +448,8 @@ def vouch_for_request(
         detail={
             "claimed_node": claimed_node.full_name,
             "approvals": approvals_count,
-            "anchor": anchored,
+            "keeper_approved": keeper_approved,
+            "access_branch_id": scope_anchor.id,
         },
         request=request,
     )

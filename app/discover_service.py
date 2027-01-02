@@ -9,7 +9,7 @@ from typing import Iterable
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.membership import add_membership, user_tree_ids
+from app.membership import add_membership, membership_for_tree, user_tree_ids
 from app.models import (
     FamilyFollow,
     FamilyMembership,
@@ -181,6 +181,19 @@ def _viewer_member_trees(viewer: User | None) -> set[int]:
     return user_tree_ids(viewer)
 
 
+def _pending_request_tree_ids(db: Session, viewer: User | None) -> set[int]:
+    if viewer is None:
+        return set()
+    return set(
+        db.scalars(
+            select(VouchRequest.tree_id).where(
+                VouchRequest.claimant_user_id == viewer.id,
+                VouchRequest.status == VouchStatus.PENDING,
+            )
+        ).all()
+    )
+
+
 def _card(
     tree: FamilyTree,
     metrics: FamilyMetrics,
@@ -189,7 +202,17 @@ def _card(
     following: set[int],
     member_tree_ids: set[int],
     legacy_rank: int,
+    pending_tree_ids: set[int] | None = None,
 ) -> DirectoryFamilyCard:
+    pending = tree.id in (pending_tree_ids or set())
+    is_member = tree.id in member_tree_ids
+    can_join = bool(
+        viewer is not None
+        and viewer.status == UserStatus.ACTIVE
+        and not is_member
+        and not pending
+        and metrics.claimed_members > 0
+    )
     return DirectoryFamilyCard(
         id=tree.id,
         slug=tree.slug,
@@ -214,7 +237,9 @@ def _card(
         legacy_score=metrics.legacy_score,
         legacy_rank=legacy_rank,
         is_following=tree.id in following,
-        viewer_is_member=tree.id in member_tree_ids,
+        viewer_is_member=is_member,
+        viewer_can_join=can_join,
+        viewer_request_pending=pending,
     )
 
 
@@ -297,6 +322,7 @@ def directory(
     page = trees[offset : offset + limit]
     following = _following_ids(db, viewer)
     member_tree_ids = _viewer_member_trees(viewer)
+    pending_tree_ids = _pending_request_tree_ids(db, viewer)
     items = [
         _card(
             tree,
@@ -305,6 +331,7 @@ def directory(
             following=following,
             member_tree_ids=member_tree_ids,
             legacy_rank=ranks.get(tree.id, 0),
+            pending_tree_ids=pending_tree_ids,
         )
         for tree in page
     ]
@@ -345,6 +372,7 @@ def family_profile(
     ranks = _legacy_ranks(all_public, all_metrics)
     following = _following_ids(db, viewer)
     member_tree_ids = _viewer_member_trees(viewer)
+    pending_tree_ids = _pending_request_tree_ids(db, viewer)
     is_member = tree.id in member_tree_ids
     card = _card(
         tree,
@@ -353,6 +381,7 @@ def family_profile(
         following=following,
         member_tree_ids=member_tree_ids,
         legacy_rank=ranks.get(tree.id, 0),
+        pending_tree_ids=pending_tree_ids,
     )
 
     gen_groups: dict[int, list[FamilyNode]] = {}
@@ -454,6 +483,11 @@ def family_profile(
             author_id=story.author_user_id,
             author_name=story.author.full_name,
             author_photo_url=user_photo_url(story.author, tree.id),
+            author_node_id=(
+                membership.node_id
+                if (membership := membership_for_tree(story.author, tree.id)) is not None
+                else None
+            ),
             branch_name=story.branch_node.full_name if story.branch_node else None,
             media=[media_read(asset) for asset in story.media],
             created_at=story.created_at,
@@ -476,27 +510,14 @@ def family_profile(
         ).all()
     )
     unclaimed = sum(1 for node in nodes if node.id not in claimed_node_ids)
-    viewer_request_pending = False
-    if viewer is not None and not is_member:
-        viewer_request_pending = (
-            db.scalar(
-                select(VouchRequest.id).where(
-                    VouchRequest.tree_id == tree.id,
-                    VouchRequest.claimant_user_id == viewer.id,
-                    VouchRequest.status == VouchStatus.PENDING,
-                )
-            )
-            is not None
-        )
+    viewer_request_pending = (
+        bool(viewer is not None and not is_member)
+        and tree.id in pending_tree_ids
+    )
     # Any active account can request to join an additional public house. A
     # house with no verified members cannot yet anchor a vouch, so the door
     # stays closed until someone actually belongs to it.
-    viewer_can_join = (
-        (viewer is None or viewer.status == UserStatus.ACTIVE)
-        and not is_member
-        and not viewer_request_pending
-        and metrics.claimed_members > 0
-    )
+    viewer_can_join = card.viewer_can_join
 
     return FamilyProfileResponse(
         family=card,
@@ -542,6 +563,7 @@ def following_feed(db: Session, viewer: User) -> FollowingResponse:
     )
     following_ids = {follow.tree_id for follow in follows}
     member_tree_ids = _viewer_member_trees(viewer)
+    pending_tree_ids = _pending_request_tree_ids(db, viewer)
     items: list[DirectoryFamilyCard] = []
     for follow in follows:
         tree = tree_by_id.get(follow.tree_id)
@@ -555,6 +577,7 @@ def following_feed(db: Session, viewer: User) -> FollowingResponse:
                 following=following_ids,
                 member_tree_ids=member_tree_ids,
                 legacy_rank=ranks.get(tree.id, 0),
+                pending_tree_ids=pending_tree_ids,
             )
         )
     return FollowingResponse(items=items)
@@ -578,6 +601,7 @@ def atlas_highlights(
     ranks = _legacy_ranks(trees, metrics)
     following = _following_ids(db, viewer)
     member_tree_ids = _viewer_member_trees(viewer)
+    pending_tree_ids = _pending_request_tree_ids(db, viewer)
 
     stats = AtlasStats(
         houses=len(trees),
@@ -604,6 +628,7 @@ def atlas_highlights(
             following=following,
             member_tree_ids=member_tree_ids,
             legacy_rank=ranks.get(tree.id, 0),
+            pending_tree_ids=pending_tree_ids,
         )
         for tree in ordered_trees[: max(0, featured_limit)]
     ]
@@ -686,6 +711,28 @@ def toggle_follow(db: Session, tree: FamilyTree, user: User) -> tuple[bool, int]
     )
     db.commit()
     return following, followers
+
+
+def list_followers(db: Session, tree: FamilyTree, limit: int = 200) -> tuple[list[dict], int]:
+    total = _as_int(db.scalar(select(func.count(FamilyFollow.id)).where(FamilyFollow.tree_id == tree.id)))
+    rows = db.execute(
+        select(FamilyFollow, User)
+        .join(User, User.id == FamilyFollow.user_id)
+        .where(FamilyFollow.tree_id == tree.id)
+        .order_by(FamilyFollow.created_at.desc(), FamilyFollow.id.desc())
+        .limit(limit)
+    ).all()
+    items: list[dict] = []
+    for follow, follower in rows:
+        items.append(
+            {
+                "user_id": follower.id,
+                "full_name": follower.full_name,
+                "photo_thumb_url": None,
+                "followed_at": follow.created_at,
+            }
+        )
+    return items, total
 
 
 def _public_post(db: Session, post_id: int) -> FamilyPost | None:

@@ -210,16 +210,17 @@ function PendingRoom() {
           <p className="lede">
             {alreadyMember ? (
               node ? (
-                <>You asked to add this house as <b>{node.full_name}</b>. Two members of the house
-                need to vouch for you — your other houses stay right where they are.</>
+                <>You asked to add this house as <b>{node.full_name}</b>. The house keeper and one
+                other family member need to vouch for you — your other houses stay right where they are.</>
               ) : (
-                <>Your request to add another family house is with its members. Two vouches open the doors.</>
+                <>Your request to add another family house is with its members. The house keeper
+                and one other member must approve it.</>
               )
             ) : node ? (
-              <>You asked to join the family as <b>{node.full_name}</b>. Two members of the house
-              need to vouch for you before the doors open.</>
+              <>You asked to join the family as <b>{node.full_name}</b>. The house keeper and one
+              other family member need to vouch for you before the doors open.</>
             ) : (
-              <>Two members of the family house need to vouch for you before the doors open.</>
+              <>The house keeper and one other family member need to vouch for you before the doors open.</>
             )}
           </p>
           <div className="vouch-slots" aria-label={`${count} of ${required} vouches received`}>
@@ -239,7 +240,7 @@ function PendingRoom() {
                     ) : (
                       <>
                         <b>Waiting for a vouch</b>
-                        <small>{index === 0 ? "First family member" : "Second family member"}</small>
+                        <small>{index === 0 ? "House keeper or family member" : "Another family member"}</small>
                       </>
                     )}
                   </span>
@@ -286,6 +287,30 @@ function PendingRoom() {
             </div>
           )}
 
+          {status?.access_branch && (
+            <div className="join-scope">
+              <span className="join-scope__icon"><ShieldIcon size={16} /></span>
+              <div>
+                {status.access_branch.generation === 0 ? (
+                  <>
+                    <b>Whole-house access</b>
+                    <p className="small muted">
+                      You’re joining at the root, so after approval you can see the full house.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <b>{status.access_branch.full_name} branch access</b>
+                    <p className="small muted">
+                      After approval, your membership covers {status.access_branch.full_name} and
+                      their descendants. Other branches stay private.
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {approvals.some((item) => item.note) && (
             <div className="vouch-notes">
               {approvals.filter((item) => item.note).map((item) => (
@@ -302,8 +327,8 @@ function PendingRoom() {
           <section className="card lobby-side__card">
             <h3>What happens next</h3>
             <ol className="lobby-steps">
-              <li><b>Members see your request.</b> Every active member of the house sees you in the Lobby.</li>
-              <li><b>Two of them vouch for you.</b> At least one needs to be a keeper or a relative on your branch of the tree.</li>
+              <li><b>Members see your request.</b> Every active member who can see your branch sees you in the Lobby.</li>
+              <li><b>The keeper and one other member vouch for you.</b> Both approvals are required — a keeper must be one of them.</li>
               <li><b>The doors open.</b> Once the second vouch lands, this page brings you straight into {alreadyMember ? "the new house on your account" : "your family home"}.</li>
             </ol>
             <p className="small muted">This page checks for new vouches every few seconds while it is open.</p>
@@ -313,12 +338,12 @@ function PendingRoom() {
             <div className="lobby-links">
               {alreadyMember && (
                 <Link to="/tree" className="lobby-link">
-                  <span><b>Return to your lineage</b><small>Visit the houses you already belong to</small></span>
+                  <span><b>Go to your family</b><small>Open the houses you belong to</small></span>
                   <ArrowRightIcon size={16} />
                 </Link>
               )}
               <Link to="/atlas" className="lobby-link">
-                <span><b>Wander the Heritage Atlas</b><small>See other families' stories</small></span>
+                <span><b>Explore families</b><small>Browse public family houses</small></span>
                 <ArrowRightIcon size={16} />
               </Link>
               <Link to="/settings" className="lobby-link">
@@ -423,13 +448,15 @@ function VouchQueue() {
           </p>
           <h1>Vouch queue</h1>
           <p>
-            Relatives waiting to come home. Every newcomer needs two vouches — and at least one of
-            them must come from a keeper or a relative on their branch.
+            Relatives waiting to come home. Every newcomer needs the house keeper’s vouch plus one
+            other active family member’s vouch. Branch-scoped requests are only shown to members who
+            can see that branch.
           </p>
         </div>
         <div className="lobby-rules" aria-label="How vouching works">
           <span><b>2</b> vouches needed</span>
-          <span><b>1</b> anchor vouch from a keeper or relative</span>
+          <span><b>1</b> must be the house keeper</span>
+          <span><b>1</b> other active member</span>
         </div>
       </div>
 
@@ -508,7 +535,11 @@ function VouchQueue() {
                     {isPending ? (
                       <>
                         <span className="badge badge--neutral">{request.approvals_count}/{request.approvals_required} vouches</span>
-                        {request.has_anchor_vouch && <span className="badge badge--family">Anchor vouch ✓</span>}
+                        {request.has_keeper_vouch ? (
+                          <span className="badge badge--family">Keeper vouch ✓</span>
+                        ) : (
+                          <span className="badge badge--pending">Keeper vouch needed</span>
+                        )}
                       </>
                     ) : request.status === "approved" ? (
                       <span className="badge badge--family">Welcomed home</span>
@@ -526,6 +557,13 @@ function VouchQueue() {
                     {lifespan(node) ? ` · ${lifespan(node)}` : ""}
                   </span>
                 </p>
+                {request.access_branch && (
+                  <p className="small muted vouch-card__scope">
+                    {request.access_branch.generation === 0
+                      ? "Joining with whole-house access."
+                      : `Joining with ${request.access_branch.full_name} branch access only.`}
+                  </p>
+                )}
 
                 {request.relationship_note && (
                   <blockquote className="vouch-card__note">“{request.relationship_note}”</blockquote>

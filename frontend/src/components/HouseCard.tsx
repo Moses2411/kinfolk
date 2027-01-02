@@ -15,12 +15,13 @@ export function houseCrest(name: string): string {
 interface HouseCardProps {
   card: DirectoryFamilyCard;
   onFollow?: (card: DirectoryFamilyCard) => void;
+  onJoin?: (card: DirectoryFamilyCard) => void;
   followLabel?: string;
   compact?: boolean;
 }
 
 /** Family house card used in Explore, the landing page, profile shelf and suggestions. */
-export function HouseCard({ card, onFollow, followLabel, compact = false }: HouseCardProps) {
+export function HouseCard({ card, onFollow, onJoin, followLabel, compact = false }: HouseCardProps) {
   const crest = houseCrest(card.name);
   return (
     <article className={`house-card ${compact ? "house-card--compact" : ""}`}>
@@ -42,6 +43,9 @@ export function HouseCard({ card, onFollow, followLabel, compact = false }: Hous
             <Link to={`/families/${card.slug}`}>{card.name}</Link>
           </h3>
           {card.viewer_is_member && <span className="badge badge--family">Member</span>}
+          {card.viewer_request_pending && !card.viewer_is_member && (
+            <span className="badge badge--pending">Request pending</span>
+          )}
         </div>
         <div className="house-card__place small muted">
           {card.hometown || "Family house"}
@@ -64,6 +68,20 @@ export function HouseCard({ card, onFollow, followLabel, compact = false }: Hous
         <Link to={`/families/${card.slug}`} className="btn btn--ghost btn--sm">
           View
         </Link>
+        {onJoin && card.viewer_can_join && !card.viewer_request_pending && !card.viewer_is_member && (
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            onClick={() => onJoin(card)}
+          >
+            Join
+          </button>
+        )}
+        {onJoin && card.viewer_request_pending && !card.viewer_is_member && (
+          <Link to="/lobby" className="btn btn--subtle btn--sm">
+            Pending
+          </Link>
+        )}
         {onFollow && (
           <button
             type="button"
@@ -71,6 +89,7 @@ export function HouseCard({ card, onFollow, followLabel, compact = false }: Hous
             onClick={() => onFollow(card)}
             aria-pressed={card.is_following}
           >
+            <span aria-hidden="true" className="emoji-sign emoji-sign--runner">🏃</span>
             {card.is_following ? "Following" : followLabel ?? "Follow"}
           </button>
         )}

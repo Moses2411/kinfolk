@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { FoundHouseModal } from "../components/FoundHouseModal";
 import { HouseCard } from "../components/HouseCard";
+import { JoinHouseModal } from "../components/JoinHouseModal";
 import { useToast } from "../components/Toast";
 import { PlusIcon, SearchIcon, ShieldIcon } from "../components/icons";
 import { api } from "../lib/api";
@@ -31,6 +32,7 @@ export function AtlasPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [founding, setFounding] = useState(false);
+  const [joinTarget, setJoinTarget] = useState<DirectoryFamilyCard | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -105,7 +107,7 @@ export function AtlasPage() {
       <header className="explore-head">
         <div>
           <h1>Explore</h1>
-          <p className="muted">Find public family houses to follow.</p>
+          <p className="muted">Find public family houses to follow or request to join.</p>
         </div>
         {isActive && (
           <button type="button" className="btn btn--primary" onClick={() => setFounding(true)}>
@@ -193,7 +195,12 @@ export function AtlasPage() {
         <>
           <div className="house-grid">
             {items.map((card) => (
-              <HouseCard key={card.id} card={card} onFollow={toggleFollow} />
+              <HouseCard
+                key={card.id}
+                card={card}
+                onFollow={toggleFollow}
+                onJoin={setJoinTarget}
+              />
             ))}
           </div>
           {offset < total && (
@@ -217,6 +224,14 @@ export function AtlasPage() {
             setFounding(false);
             navigate("/tree?welcome=1");
           }}
+        />
+      )}
+
+      {joinTarget && (
+        <JoinHouseModal
+          slug={joinTarget.slug}
+          familyName={joinTarget.name}
+          onClose={() => setJoinTarget(null)}
         />
       )}
     </div>

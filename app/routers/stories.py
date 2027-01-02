@@ -13,15 +13,17 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session
 
 from app.audit import record_audit
 from app.auth import HouseMember
 from app.database import get_db
+from app.graph import visible_node_ids
 from app.media_service import delete_asset_files, media_read
-from app.membership import HouseContext
-from app.models import FamilyStory, MediaAsset
+from app.membership import HouseContext, membership_for_tree
+from app.models import FamilyNode, FamilyStory, MediaAsset
 from app.presenters import user_photo_url
+from app.relationship_labels import display_author_name
 from app.schemas import (
     MessageResponse,
     StoryCreate,
@@ -42,7 +44,13 @@ def _story_payload(story: FamilyStory, house: HouseContext) -> StoryRead:
         caption=story.caption,
         media=media_read(story.media) if story.media is not None else None,
         author_id=story.author_user_id,
-        author_name=story.author.full_name if story.author else "KinFolk member",
+        author_name=display_author_name(
+            house.user,
+            story.author,
+            story.tree_id,
+            object_session(story),
+            story.author.full_name if story.author else "KinFolk member",
+        ),
         author_photo_url=user_photo_url(story.author, story.tree_id),
         created_at=story.created_at,
         expires_at=story.expires_at,
@@ -69,6 +77,22 @@ def list_stories(house: HouseMember, db: DbSession) -> StoryListResponse:
             .order_by(FamilyStory.created_at.desc(), FamilyStory.id.desc())
         ).all()
     )
+    if not house.has_full_house_access:
+        nodes = list(
+            db.scalars(
+                select(FamilyNode).where(FamilyNode.tree_id == tree_id)
+            ).all()
+        )
+        visible = visible_node_ids(nodes, house.membership)
+        stories = [
+            story
+            for story in stories
+            if (
+                (author_membership := membership_for_tree(story.author, tree_id))
+                is not None
+                and author_membership.node_id in visible
+            )
+        ]
     return StoryListResponse(items=[_story_payload(story, house) for story in stories])
 
 
@@ -158,13 +182,26 @@ def delete_story(
     story = db.scalar(
         select(FamilyStory)
         .where(FamilyStory.id == story_id, FamilyStory.tree_id == tree_id)
-        .options(joinedload(FamilyStory.media))
+        .options(joinedload(FamilyStory.media), joinedload(FamilyStory.author))
     )
     if story is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Story not found or already expired.",
         )
+    if not house.has_full_house_access:
+        nodes = list(
+            db.scalars(
+                select(FamilyNode).where(FamilyNode.tree_id == tree_id)
+            ).all()
+        )
+        visible = visible_node_ids(nodes, house.membership)
+        author_membership = membership_for_tree(story.author, tree_id)
+        if author_membership is None or author_membership.node_id not in visible:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Story not found or already expired.",
+            )
     if story.author_user_id != house.user.id and not house.is_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

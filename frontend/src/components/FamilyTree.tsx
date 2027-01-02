@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isElderly, personEmoji } from "../lib/format";
 import type { TreeNode, TreePayload } from "../lib/types";
-import { FEATURE, FEMALE_HAIR_PATH, MALE_HAIR_PATH, SHIRT_PATH, SKIN, faceRadius, hairColor } from "./avatarPaths";
-import { PersonIcon } from "./icons";
 
 const R1 = 230;
 const R2 = 380;
@@ -23,80 +22,70 @@ function avatarColor(name: string) {
   return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }
 
-function isElderly(node: TreeNode): boolean {
-  if (node.death_year) return true;
-  if (node.birth_year) return new Date().getFullYear() - node.birth_year >= 65;
-  return node.generation === 0;
-}
-
-function drawPersonIcon(
+function drawPersonEmoji(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   r: number,
-  color: string,
   gender: string | null,
   elderly: boolean
 ) {
-  const face = faceRadius(gender);
   ctx.save();
-  ctx.translate(cx - r, cy - r);
-  ctx.scale(r / 12, r / 12);
-
-  // Shirt / shoulders.
-  ctx.fillStyle = color;
-  ctx.fill(new Path2D(SHIRT_PATH));
-  // Hair.
-  ctx.fillStyle = hairColor(elderly);
-  ctx.fill(new Path2D(gender === "female" ? FEMALE_HAIR_PATH : MALE_HAIR_PATH));
-  // Face.
-  ctx.fillStyle = SKIN;
-  ctx.beginPath();
-  ctx.arc(12, face.cy, face.r, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Facial features: eyes, nose, mouth.
-  ctx.fillStyle = FEATURE;
-  const ey = face.cy - face.r * 0.12;
-  const ex = face.r * 0.42;
-  const er = face.r * 0.16;
-  ctx.beginPath();
-  ctx.arc(12 - ex, ey, er, 0, Math.PI * 2);
-  ctx.arc(12 + ex, ey, er, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = FEATURE;
-  ctx.lineWidth = face.r * 0.14;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(12, face.cy);
-  ctx.lineTo(12, face.cy + face.r * 0.38);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(12 - face.r * 0.4, face.cy + face.r * 0.62);
-  ctx.quadraticCurveTo(12, face.cy + face.r * 0.82, 12 + face.r * 0.4, face.cy + face.r * 0.62);
-  ctx.stroke();
-
+  ctx.font = `${Math.round(r * 1.55)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(personEmoji(gender, elderly), cx, cy + r * 0.06);
   ctx.restore();
 }
 
-function drawStoryRing(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) {
+function parseStoryTime(value: string): number {
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value);
+  const ms = new Date(hasZone ? value : `${value}Z`).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Glow ring that pulses while a 24-hour story is live and fades as it expires. */
+function drawStoryRing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  opacity = 1,
+  pulse = 0
+) {
+  const alpha = Math.max(0, Math.min(1, opacity));
+  if (alpha <= 0) return;
   let grad: CanvasGradient;
   try {
     grad = ctx.createConicGradient(0, x, y);
-    grad.addColorStop(0, "#f58529");
-    grad.addColorStop(0.25, "#feda75");
-    grad.addColorStop(0.5, "#dd2a7b");
-    grad.addColorStop(0.75, "#8134af");
-    grad.addColorStop(1, "#f58529");
+    grad.addColorStop(0, "#177a55");
+    grad.addColorStop(0.25, "#34d399");
+    grad.addColorStop(0.5, "#a7f3d0");
+    grad.addColorStop(0.75, "#22c55e");
+    grad.addColorStop(1, "#177a55");
   } catch {
     grad = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
-    grad.addColorStop(0, "#f58529");
-    grad.addColorStop(1, "#8134af");
+    grad.addColorStop(0, "#177a55");
+    grad.addColorStop(1, "#34d399");
   }
   ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Soft green member glow — only for an active story.
+  const glowRadius = radius + 18 + pulse * 10;
+  const glow = ctx.createRadialGradient(x, y, radius - 2, x, y, glowRadius);
+  glow.addColorStop(0, `rgba(52, 211, 153, ${(0.30 + pulse * 0.2).toFixed(3)})`);
+  glow.addColorStop(0.5, `rgba(23, 122, 85, ${(0.16 + pulse * 0.14).toFixed(3)})`);
+  glow.addColorStop(1, "rgba(23, 122, 85, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, glowRadius, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.strokeStyle = grad;
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = 3.4 + pulse * 1.3;
+  ctx.shadowBlur = 10 + pulse * 10;
+  ctx.shadowColor = "#177a55";
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.stroke();
@@ -141,8 +130,12 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
   const [query, setQuery] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const activeBranches = useMemo(() => new Set(tree.active_branches.map((a) => a.branch_id)), [tree]);
-  const storyIds = useMemo(() => new Set(tree.story_nodes.map((s) => s.node_id)), [tree]);
+  // Glow is driven solely by active 24-hour stories, never permanent posts.
+  const storyExpiries = useMemo(
+    () => new Map(tree.story_nodes.map((story) => [story.node_id, parseStoryTime(story.expires_at)])),
+    [tree]
+  );
+  const [, setExpiryTick] = useState(0);
   const byId = useMemo(() => new Map(tree.nodes.map((n) => [n.id, n])), [tree]);
   const imageCacheRef = useRef<Map<number, HTMLImageElement>>(new Map());
 
@@ -175,10 +168,17 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
 
   // Keep mutable animation state in refs (no re-render per frame).
   const stateRef = useRef({ yaw: 0, targetYaw: 0, pitch: 0.95, targetPitch: 0.95, zoom: 1, targetZoom: 1, hoverId: null as number | null });
-  const propsRef = useRef({ tree, viewerNodeId, selectedId, activeBranches, storyIds, byId, placements });
+  const propsRef = useRef({ tree, viewerNodeId, selectedId, storyExpiries, byId, placements });
   useEffect(() => {
-    propsRef.current = { tree, viewerNodeId, selectedId, activeBranches, storyIds, byId, placements };
-  }, [tree, viewerNodeId, selectedId, activeBranches, storyIds, byId, placements]);
+    propsRef.current = { tree, viewerNodeId, selectedId, storyExpiries, byId, placements };
+  }, [tree, viewerNodeId, selectedId, storyExpiries, byId, placements]);
+
+  // Re-render list view periodically so expired story rings disappear.
+  useEffect(() => {
+    if (mode !== "list" || tree.story_nodes.length === 0) return;
+    const timer = window.setInterval(() => setExpiryTick((tick) => tick + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, [mode, tree.story_nodes.length]);
 
   // Preload member profile pictures so the constellation can draw them.
   useEffect(() => {
@@ -244,7 +244,8 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
 
     function draw() {
       const st = stateRef.current;
-      const { tree: t, viewerNodeId: viewer, selectedId: sel, activeBranches: active, storyIds: stories, byId: idMap, placements: placed } = propsRef.current;
+      const { tree: t, viewerNodeId: viewer, selectedId: sel, storyExpiries: stories, byId: idMap, placements: placed } = propsRef.current;
+      const nowMs = Date.now();
       ctx!.clearRect(0, 0, width, height);
       const cx = width / 2;
       const cy = height / 2;
@@ -320,19 +321,25 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
         const scale = 0.85 + (depth + 1) * 0.12;
         const isViewer = viewer === node.id;
         const isSelected = sel === node.id;
-        const isActiveBranch = node.generation === 1 && active.has(node.id);
-        const isStory = stories.has(node.id);
+        const storyExpiry = stories.get(node.id) ?? 0;
+        const storyMsLeft = storyExpiry - nowMs;
+        const hasActiveStory = storyMsLeft > 0;
+        // Fade smoothly over the final 30 minutes before a story expires.
+        const storyFade = hasActiveStory
+          ? Math.min(1, storyMsLeft / (30 * 60 * 1000))
+          : 0;
+        const storyPulse = 0.5 + 0.5 * Math.sin(time * 3.4 + node.id * 1.9);
         const hovered = stateRef.current.hoverId === node.id;
         const isRoot = node.generation === 0;
 
         const radius = (isRoot ? 25 : 20) * scale * (0.7 + st.zoom * 0.5);
 
-        // Breathing glow halo.
+        // Selection / viewer / root halo (not story-driven).
         const glowPulse = 0.5 + 0.5 * Math.sin(time * 2.2 + node.id * 1.7);
-        if (isSelected || isViewer || isActiveBranch || hovered || isRoot) {
+        if (isSelected || isViewer || hovered || isRoot) {
           ctx!.save();
-          ctx!.shadowBlur = (isViewer ? 26 : isRoot ? 20 : 18) + (isViewer || isRoot ? glowPulse * 12 : isActiveBranch ? glowPulse * 8 : 0);
-          ctx!.shadowColor = isViewer ? "#e0b45c" : isRoot ? "#d6ae6e" : isActiveBranch ? "#c9a363" : isSelected ? "#b3542a" : "#8a7a66";
+          ctx!.shadowBlur = (isViewer ? 26 : isRoot ? 20 : 18) + (isViewer || isRoot ? glowPulse * 12 : 0);
+          ctx!.shadowColor = isViewer ? "#e0b45c" : isRoot ? "#d6ae6e" : isSelected ? "#b3542a" : "#8a7a66";
         }
 
         // Medallion (profile photo when available, otherwise initials).
@@ -351,18 +358,20 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
           ctx!.drawImage(photo, sx - radius, sy - radius, radius * 2, radius * 2);
           ctx!.restore();
         } else {
-          drawPersonIcon(ctx!, sx, sy, radius, color.fg, node.gender, isElderly(node));
+          drawPersonEmoji(ctx!, sx, sy, radius, node.gender, isElderly(node));
         }
 
-        if (isRoot || isSelected || isViewer || isActiveBranch) {
+        if (isRoot || isSelected || isViewer) {
           ctx!.lineWidth = isRoot ? 2.5 : isViewer ? 3 : 2;
-          ctx!.strokeStyle = isRoot ? "#d6ae6e" : isViewer ? "#e6c789" : isActiveBranch ? "#c9a363" : "#9a4f2f";
+          ctx!.strokeStyle = isRoot ? "#d6ae6e" : isViewer ? "#e6c789" : "#9a4f2f";
           ctx!.stroke();
         }
-        if (isSelected || isViewer || isActiveBranch || hovered || isRoot) ctx!.restore();
+        if (isSelected || isViewer || hovered || isRoot) ctx!.restore();
 
-        // Story-style ring for members who shared a permanent post in the last 7 days.
-        if (isStory) drawStoryRing(ctx!, sx, sy, radius + 4);
+        // Glow ring only while a 24-hour story is still live; fades to nothing at expiry.
+        if (hasActiveStory) {
+          drawStoryRing(ctx!, sx, sy, radius + 4, storyFade * (0.78 + storyPulse * 0.22), storyPulse);
+        }
 
         // Open/unclaimed place: dotted ring and a small plus marker.
         if (!node.claimed) {
@@ -583,7 +592,14 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
         {toolbar}
         <div className="tree-list">
           {filteredNodes.map((node) => (
-            <NodeCard key={node.id} node={node} selected={node.id === selectedId} isViewer={node.id === viewerNodeId} onClick={() => onSelect(node.id)} />
+            <NodeCard
+              key={node.id}
+              node={node}
+              selected={node.id === selectedId}
+              isViewer={node.id === viewerNodeId}
+              hasStory={(storyExpiries.get(node.id) ?? 0) > Date.now()}
+              onClick={() => onSelect(node.id)}
+            />
           ))}
         </div>
       </div>
@@ -596,7 +612,7 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
       <div className="tree-stage">
         <canvas ref={canvasRef} className="tree-canvas" />
         <div className="tree-legend">
-          <span className="legend-chip"><span className="legend-dot" style={{ background: "conic-gradient(#f58529, #feda75, #dd2a7b, #8134af, #f58529)" }} /> Recent post</span>
+          <span className="legend-chip"><span className="legend-dot" style={{ background: "conic-gradient(#177a55, #34d399, #a7f3d0, #22c55e, #177a55)" }} /> Active 24h story</span>
           <span className="legend-chip"><span className="legend-dot" style={{ background: "#e6c789" }} /> You</span>
           <span className="legend-chip"><span className="legend-dot legend-dot--open" /> Open place</span>
         </div>
@@ -606,15 +622,15 @@ export function FamilyTree({ tree, viewerNodeId, selectedId, onSelect }: FamilyT
   );
 }
 
-function NodeCard({ node, selected, isViewer, onClick }: { node: TreeNode; selected: boolean; isViewer: boolean; onClick: () => void }) {
+function NodeCard({ node, selected, isViewer, hasStory, onClick }: { node: TreeNode; selected: boolean; isViewer: boolean; hasStory: boolean; onClick: () => void }) {
   const color = avatarColor(node.full_name);
   return (
-    <button className={`node-card ${selected ? "active" : ""} ${node.claimed ? "" : "node-card--unclaimed"}`} onClick={onClick}>
+    <button className={`node-card ${selected ? "active" : ""} ${node.claimed ? "" : "node-card--unclaimed"} ${hasStory ? "node-card--story" : ""}`} onClick={onClick}>
       <span className="avatar" style={{ background: color.bg, color: color.fg }}>
         {node.photo_thumb_url ? (
           <img src={node.photo_thumb_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         ) : (
-          <PersonIcon size={18} gender={node.gender} elderly={isElderly(node)} fill={color.fg} />
+          <span className="node-card__emoji" aria-hidden="true">{personEmoji(node.gender, isElderly(node))}</span>
         )}
       </span>
       <span className="node-card__body">
@@ -622,6 +638,7 @@ function NodeCard({ node, selected, isViewer, onClick }: { node: TreeNode; selec
           {node.full_name}
           {node.is_twin ? " ✦" : ""}
           {isViewer ? " · You" : ""}
+          {hasStory ? " · Story" : ""}
         </span>
         <span className="node-card__meta">
           {node.relationship && node.relationship !== "you"

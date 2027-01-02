@@ -143,21 +143,21 @@ export function ClaimInvitePage() {
 
   return (
     <AuthLayout
-      asideTitle="A place has been kept for you."
-      asideLede={`Someone in ${invite.tree_name} prepared a spot on the family tree with you in mind. Claim it to step inside the house, see the whole lineage, and add your part of the story.`}
-      marks={[invite.tree_name, "Single-use invitation", `Valid until ${expires}`]}
+      asideTitle="You're invited"
+      asideLede={`Accept your invitation to join ${invite.tree_name} on Kinfolk. This link is valid until ${expires}.`}
+      marks={[invite.tree_name, "Single-use link", `Valid until ${expires}`]}
     >
       <form onSubmit={submit} className="stack">
         <p className="eyebrow">Invitation to {invite.tree_name}</p>
         <h1 className="auth__title">
-          {signedIn && membershipsCount > 0 ? "Add this house to your account" : "Claim your place"}
+          {signedIn && membershipsCount > 0 ? "Add this house to your account" : "Accept your invitation"}
         </h1>
         {signedIn && user && (
           <p className="auth__sub">
             You’re signed in as <b>{user.email}</b>.{" "}
             {membershipsCount > 0
               ? "Accepting this invitation adds the house to your account — no new account needed."
-              : "Accept this invitation to step into your family house."}
+              : "Accept this invitation to join your family house."}
           </p>
         )}
 
@@ -170,12 +170,12 @@ export function ClaimInvitePage() {
             )}
           </span>
           <div className="invite-place__body">
-            <span className="invite-place__label">Your place on the tree</span>
+            <span className="invite-place__label">Family member</span>
             <b>{node.full_name}</b>
             <span className="small muted">
               {[life, invite.invited_relationship, invite.parent_name ? `child of ${invite.parent_name}` : null]
                 .filter(Boolean)
-                .join(" · ") || "A place in the family lineage"}
+                .join(" · ")}
             </span>
             {node.spouse_name && <span className="small muted">Partner: {node.spouse_name}</span>}
           </div>
@@ -183,8 +183,8 @@ export function ClaimInvitePage() {
 
         {(invite.invitation_story || invite.prepared_by_name) && (
           <blockquote className="invite-note">
-            {invite.invitation_story && <p>“{invite.invitation_story}”</p>}
-            {invite.prepared_by_name && <footer>— prepared by {invite.prepared_by_name}</footer>}
+            {invite.invitation_story && <p>{invite.invitation_story}</p>}
+            {invite.prepared_by_name && <footer>Invited by {invite.prepared_by_name}</footer>}
           </blockquote>
         )}
 

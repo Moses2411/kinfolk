@@ -11,7 +11,6 @@ import {
   AtlasIcon,
   CommentIcon,
   FlagIcon,
-  HeartIcon,
   LinkIcon,
   LockIcon,
   MoreHorizontalIcon,
@@ -71,6 +70,8 @@ export function PostCard({
   const canInteract = user?.status === "active";
   const canReportContent = canInteract && !isFamily;
   const ownHouse = isFamily || viewerInHouse === true;
+  const authorProfilePath =
+    ownHouse && post.author_node_id ? `/members/${post.author_node_id}` : null;
   const manageable = canManage ?? (isFamily && post.can_delete);
   const houseIsPublic = post.tree_visibility === "public";
 
@@ -389,7 +390,7 @@ export function PostCard({
             : following
               ? "Unfollow this house"
               : "Follow this house",
-        icon: <HeartIcon size={17} filled={following} />,
+        icon: <span aria-hidden="true" className="emoji-sign emoji-sign--runner">🏃</span>,
         disabled: followBusy,
         onSelect: toggleFollow,
       });
@@ -441,10 +442,26 @@ export function PostCard({
       className={`post${highlighted ? " post--highlighted" : ""}`}
     >
       <div className="post__head">
-        <Avatar name={post.author_name} photoUrl={post.author_photo_url} />
+        {authorProfilePath ? (
+          <Link
+            to={authorProfilePath}
+            className="post__avatar-link"
+            aria-label={`View ${post.author_name}’s profile`}
+          >
+            <Avatar name={post.author_name} photoUrl={post.author_photo_url} />
+          </Link>
+        ) : (
+          <Avatar name={post.author_name} photoUrl={post.author_photo_url} />
+        )}
         <div className="post__id">
           <div className="post__author">
-            <span>{post.author_name}</span>
+            {authorProfilePath ? (
+              <Link to={authorProfilePath} className="post__author-link">
+                {post.author_name}
+              </Link>
+            ) : (
+              <span>{post.author_name}</span>
+            )}
           </div>
           <div className="post__context">
             {post.source !== "family" && post.tree_slug ? (
@@ -489,7 +506,7 @@ export function PostCard({
           aria-pressed={liked}
           aria-label={liked ? "Unlike this post" : "Like this post"}
         >
-          <HeartIcon filled={liked} />
+          <span aria-hidden="true" className="emoji-sign">🌳</span>
           <span>
             {liked ? "Liked" : "Like"}
             {likeCount > 0 ? ` · ${likeCount}` : ""}
@@ -659,6 +676,7 @@ function CommentRow({
             onClick={() => onLike(comment)}
             aria-label={comment.viewer_reacted ? "Unlike comment" : "Like comment"}
           >
+            <span aria-hidden="true" className="emoji-sign">🌳</span>{" "}
             {comment.viewer_reacted ? "Liked" : "Like"}
             {comment.reactions > 0 ? ` · ${comment.reactions}` : ""}
           </button>

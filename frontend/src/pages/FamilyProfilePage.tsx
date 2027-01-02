@@ -1,23 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { JoinHouseModal } from "../components/JoinHouseModal";
 import { Modal } from "../components/Modal";
 import { PostCard } from "../components/PostCard";
 import { PublicLineage } from "../components/PublicLineage";
 import { useToast } from "../components/Toast";
-import { HeartIcon, LockIcon, ShareIcon, ShieldIcon } from "../components/icons";
+import { LockIcon, ShareIcon, ShieldIcon } from "../components/icons";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { generationPosition, lifespan } from "../lib/format";
-import type {
-  FamilyProfile,
-  HomePostRead,
-  LobbyJoinResponse,
-  PublicTreePayload,
-} from "../lib/types";
+import type { FamilyFollowerRead, FamilyFollowersResponse, FamilyProfile, HomePostRead, PublicTreePayload } from "../lib/types";
 
 export function FamilyProfilePage() {
   const { slug = "" } = useParams();
-  const { user, applyToken, switchHouse } = useAuth();
+  const { user, switchHouse } = useAuth();
   const { push } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -27,6 +23,9 @@ export function FamilyProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [followingBusy, setFollowingBusy] = useState(false);
+  const [listModal, setListModal] = useState<"people" | "generations" | "followers" | null>(null);
+  const [followers, setFollowers] = useState<FamilyFollowerRead[]>([]);
+  const [followersLoading, setFollowersLoading] = useState(false);
 
   // Deep links from a post menu: /families/{slug}?story={id}
   const storyParam = searchParams.get("story");
@@ -37,10 +36,6 @@ export function FamilyProfilePage() {
   const flashedStoryRef = useRef<number | null>(null);
 
   const [joining, setJoining] = useState(false);
-  const [joinNodeId, setJoinNodeId] = useState("");
-  const [joinNote, setJoinNote] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [joinError, setJoinError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,13 +79,6 @@ export function FamilyProfilePage() {
       window.clearTimeout(timer);
     };
   }, [linkedStoryId, loading, hasLinkedStory]);
-
-  const openPlaces = useMemo(() => {
-    if (!tree) return [];
-    return tree.nodes
-      .filter((node) => !node.claimed)
-      .sort((a, b) => a.generation - b.generation || a.birth_order - b.birth_order);
-  }, [tree]);
 
   const nextPath = `/families/${slug}`;
 
@@ -176,38 +164,20 @@ export function FamilyProfilePage() {
   }
 
   function openJoin() {
-    setJoinError("");
-    setJoinNodeId("");
-    setJoinNote("");
     setJoining(true);
   }
 
-  async function requestJoin(event: FormEvent) {
-    event.preventDefault();
-    if (!profile) return;
-    if (!joinNodeId) {
-      setJoinError("Choose your place on the tree.");
-      return;
-    }
-    if (joinNote.trim().length < 4) {
-      setJoinError("Tell the family how you’re related.");
-      return;
-    }
-    setSubmitting(true);
-    setJoinError("");
+  async function openFollowers() {
+    setListModal("followers");
+    if (followersLoading) return;
+    setFollowersLoading(true);
     try {
-      const res = await api<LobbyJoinResponse>("/auth/lobby-attach", {
-        method: "POST",
-        body: { claimed_node_id: Number(joinNodeId), relationship_note: joinNote.trim() },
-      });
-      applyToken(res);
-      push("Request sent. Two members will review it.");
-      setJoining(false);
-      navigate("/lobby");
-    } catch (err) {
-      setJoinError(err instanceof Error ? err.message : "Couldn’t send the request.");
+      const res = await api<FamilyFollowersResponse>(`/discover/families/${slug}/followers`);
+      setFollowers(res.items);
+    } catch {
+      /* optional */
     } finally {
-      setSubmitting(false);
+      setFollowersLoading(false);
     }
   }
 
@@ -286,15 +256,15 @@ export function FamilyProfilePage() {
             <div className="house-head__meta">
               {family.hometown && <span>{family.hometown}</span>}
               {family.founded_year && <span>Est. {family.founded_year}</span>}
-              <span>
+              <button type="button" className="profile-stat" onClick={() => setListModal("generations")}>
                 <b>{family.generations}</b> generations
-              </span>
-              <span>
+              </button>
+              <button type="button" className="profile-stat" onClick={() => setListModal("people")}>
                 <b>{family.lives}</b> people
-              </span>
-              <span>
+              </button>
+              <button type="button" className="profile-stat" onClick={() => void openFollowers()}>
                 <b>{family.followers}</b> followers
-              </span>
+              </button>
             </div>
           </div>
 
@@ -306,7 +276,7 @@ export function FamilyProfilePage() {
               disabled={followingBusy}
               aria-pressed={profile.viewer_following}
             >
-              <HeartIcon size={17} filled={profile.viewer_following} />
+              <span aria-hidden="true" className="emoji-sign emoji-sign--runner">🏃</span>
               {profile.viewer_following ? "Following" : isGuest ? "Sign in to follow" : "Follow"}
             </button>
             {!isGuest && profile.viewer_can_join && !requestPending && (
@@ -384,6 +354,7 @@ export function FamilyProfilePage() {
                     author_name: story.author_name,
                     author_role: "member",
                     author_photo_url: story.author_photo_url,
+                    author_node_id: story.author_node_id ?? null,
                     branch_name: story.branch_name,
                     media: story.media,
                     created_at: story.created_at,
@@ -478,7 +449,9 @@ export function FamilyProfilePage() {
               )}
               {user?.status === "active" && !profile.viewer_is_member && requestPending && (
                 <>
-                  <p className="small muted">Two members need to vouch for you.</p>
+                  <p className="small muted">
+                    The house keeper and one other family member need to vouch for you.
+                  </p>
                   <Link to="/lobby" className="btn btn--primary btn--block">
                     View request
                   </Link>
@@ -493,7 +466,7 @@ export function FamilyProfilePage() {
                         } open on this tree.`
                       : "This house isn’t accepting new members right now."}
                   </p>
-                  {profile.viewer_can_join && openPlaces.length > 0 && (
+                  {profile.viewer_can_join && profile.unclaimed_lives > 0 && (
                     <button type="button" className="btn btn--primary btn--block" onClick={openJoin}>
                       Request to join
                     </button>
@@ -543,81 +516,103 @@ export function FamilyProfilePage() {
         </aside>
       </div>
 
-      {joining && (
-        <Modal onClose={() => setJoining(false)} labelledBy="join-title">
+      {listModal === "people" && (
+        <Modal onClose={() => setListModal(null)} labelledBy="family-people-title">
           <div className="modal__head">
-            <div>
-              <p className="eyebrow">Request to join</p>
-              <h2 id="join-title">Join {family.name}</h2>
-            </div>
-            <button type="button" className="icon-btn" onClick={() => setJoining(false)} aria-label="Close">
-              ×
-            </button>
+            <p className="eyebrow">{family.name}</p>
+            <h2 id="family-people-title">People</h2>
+            <p className="small muted">People recorded in this family tree.</p>
           </div>
-          <p className="muted small" style={{ marginBottom: 16 }}>
-            Choose your place on the tree and tell the family how you’re related. Two members
-            will review your request.
-            {(user?.memberships ?? []).length > 0 && " Your other houses stay unchanged."}
-          </p>
-          <form onSubmit={requestJoin} className="stack">
-            {tree ? (
-              <div className="field">
-                <label htmlFor="join-node">Your place on the tree</label>
-                <select
-                  id="join-node"
-                  className="select"
-                  value={joinNodeId}
-                  onChange={(event) => setJoinNodeId(event.target.value)}
-                  required
-                  data-autofocus
-                >
-                  <option value="">Choose an open place…</option>
-                  {openPlaces.map((node) => (
-                    <option key={node.id} value={node.id}>
-                      {node.full_name}
-                      {node.spouse_name ? ` & ${node.spouse_name}` : ""} — {generationPosition(node.generation)}
-                      {lifespan(node) ? ` (${lifespan(node)})` : ""}
-                    </option>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  {openPlaces.length === 0
-                    ? "All places are claimed. Ask a keeper to add you."
-                    : `${openPlaces.length} open ${openPlaces.length === 1 ? "place" : "places"}.`}
-                </span>
-              </div>
-            ) : (
-              <div className="form-error">
-                This house hasn’t shared its family tree yet. Ask a keeper to invite you.
-              </div>
-            )}
-            <div className="field">
-              <label htmlFor="join-note">How are you related?</label>
-              <textarea
-                id="join-note"
-                className="textarea"
-                value={joinNote}
-                onChange={(event) => setJoinNote(event.target.value)}
-                placeholder="e.g. I’m the daughter of Samuel and granddaughter of Chukwuma…"
-                maxLength={600}
-                required
-              />
+          {!tree ? (
+            <p className="muted">Loading people…</p>
+          ) : tree.nodes.length === 0 ? (
+            <p className="muted">No people to show yet.</p>
+          ) : (
+            <div className="list-modal__items">
+              {tree.nodes.map((node) => (
+                <div key={node.id} className="list-row">
+                  <div className={`list-row__crest cover-${family.cover_theme}`}>{(node.full_name || "?").slice(0, 1).toUpperCase()}</div>
+                  <div className="list-row__body">
+                    <b>{node.full_name}</b>
+                    <span className="small muted">
+                      {generationPosition(node.generation)}
+                      {lifespan(node) ? ` · ${lifespan(node)}` : ""}
+                    </span>
+                  </div>
+                </div>
+              ))}
             </div>
-            {joinError && <p className="form-error" role="alert">{joinError}</p>}
-            <div className="modal__actions">
-              <button type="button" className="btn btn--ghost" onClick={() => setJoining(false)} disabled={submitting}>
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn btn--primary"
-                disabled={submitting || !tree || openPlaces.length === 0}
-              >
-                {submitting ? "Sending…" : "Send request"}
-              </button>
-            </div>
-          </form>
+          )}
+          <div className="modal__actions">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setListModal(null)}>Close</button>
+          </div>
         </Modal>
+      )}
+
+      {listModal === "generations" && (
+        <Modal onClose={() => setListModal(null)} labelledBy="family-generations-title">
+          <div className="modal__head">
+            <p className="eyebrow">{family.name}</p>
+            <h2 id="family-generations-title">Generations</h2>
+            <p className="small muted">How this family is spread across generations.</p>
+          </div>
+          {profile.generation_breakdown.length === 0 ? (
+            <p className="muted">No generations to show yet.</p>
+          ) : (
+            <div className="list-modal__items">
+              {profile.generation_breakdown.map((gen) => (
+                <div key={gen.generation} className="list-row">
+                  <div className="list-row__body">
+                    <b>{gen.label}</b>
+                    <span className="small muted">{gen.count} {gen.count === 1 ? "person" : "people"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="modal__actions">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setListModal(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
+
+      {listModal === "followers" && (
+        <Modal onClose={() => setListModal(null)} labelledBy="family-followers-title">
+          <div className="modal__head">
+            <p className="eyebrow">{family.name}</p>
+            <h2 id="family-followers-title">Followers</h2>
+            <p className="small muted">People following this house.</p>
+          </div>
+          {followersLoading ? (
+            <p className="muted">Loading…</p>
+          ) : followers.length === 0 ? (
+            <p className="muted">No followers yet.</p>
+          ) : (
+            <div className="list-modal__items">
+              {followers.map((follower) => (
+                <div key={follower.user_id} className="list-row">
+                  <div className={`list-row__crest cover-${family.cover_theme}`}>{(follower.full_name || "?").slice(0, 1).toUpperCase()}</div>
+                  <div className="list-row__body">
+                    <b>{follower.full_name}</b>
+                    <span className="small muted">Following since {new Date(follower.followed_at).toLocaleDateString()}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="modal__actions">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setListModal(null)}>Close</button>
+          </div>
+        </Modal>
+      )}
+
+      {joining && (
+        <JoinHouseModal
+          slug={slug}
+          familyName={family.name}
+          tree={tree}
+          onClose={() => setJoining(false)}
+        />
       )}
     </div>
   );

@@ -113,6 +113,7 @@ class MembershipRead(BaseModel):
     cover_theme: str = "ochre"
     role: UserRole
     node: NodeBrief | None = None
+    access_branch: NodeBrief | None = None
     joined_at: UtcTime
 
 
@@ -156,6 +157,7 @@ class LobbyStatusResponse(BaseModel):
     status: Literal["pending_vouch", "active", "rejected", "none"]
     request_id: int | None = None
     claimed_node: NodeBrief | None = None
+    access_branch: NodeBrief | None = None
     submitted_at: UtcTime | None = None
     approvals_required: int = 2
     approvals_count: int = 0
@@ -243,8 +245,9 @@ class BranchActivity(BaseModel):
 
 class StoryNode(BaseModel):
     node_id: int
-    post_count: int
-    latest_post_at: UtcTime
+    story_count: int = 1
+    latest_story_at: UtcTime
+    expires_at: UtcTime
 
 
 class TreePayload(BaseModel):
@@ -271,6 +274,8 @@ class TreePayload(BaseModel):
     viewer_role: UserRole | None = None
     viewer_is_admin: bool = False
     viewer_can_manage_settings: bool = False
+    viewer_access_branch: NodeBrief | None = None
+    viewer_has_full_access: bool = True
 
 
 class PublicTreePayload(BaseModel):
@@ -429,6 +434,8 @@ class VouchRequestRead(BaseModel):
     approvals_count: int
     approvals: list[ApprovalSummary] = Field(default_factory=list)
     has_anchor_vouch: bool = False
+    has_keeper_vouch: bool = False
+    access_branch: NodeBrief | None = None
     viewer_has_vouched: bool = False
     can_vouch: bool = False
     created_at: UtcTime
@@ -500,6 +507,7 @@ class PostRead(BaseModel):
     author_name: str
     author_role: UserRole
     author_photo_url: str | None = None
+    author_node_id: int | None = None
     branch_node_id: int | None = None
     branch_name: str | None = None
     media: list[MediaRead] = Field(default_factory=list)
@@ -534,6 +542,7 @@ class HomePostRead(BaseModel):
     author_name: str
     author_role: UserRole
     author_photo_url: str | None = None
+    author_node_id: int | None = None
     branch_name: str | None = None
     media: list[MediaRead] = Field(default_factory=list)
     created_at: UtcTime
@@ -618,6 +627,33 @@ class NodeDetailResponse(BaseModel):
     can_add_child: bool = False
 
 
+class MemberProfileStats(BaseModel):
+    shared_posts: int = 0
+    active_stories: int = 0
+
+
+class MemberProfileResponse(BaseModel):
+    tree_id: int
+    tree_name: str
+    tree_slug: str
+    tree_visibility: FamilyVisibility = FamilyVisibility.PRIVATE
+    cover_theme: str = "ochre"
+    node: NodeBrief
+    branch: NodeBrief | None = None
+    relationship: str | None = None
+    life_story: str | None = None
+    claimed: bool = False
+    member_user_id: int | None = None
+    role: UserRole | None = None
+    joined_at: UtcTime | None = None
+    hometown: str | None = None
+    bio: str | None = None
+    is_you: bool = False
+    viewer_can_manage: bool = False
+    stats: MemberProfileStats = Field(default_factory=MemberProfileStats)
+    recent_posts: list[PostRead] = Field(default_factory=list)
+
+
 class SignupRequest(APIModel):
     full_name: DisplayName
     email: EmailAddress
@@ -661,6 +697,7 @@ class ResetPasswordRequest(APIModel):
 
 class FamilySettingsUpdate(APIModel):
     name: DisplayName | None = None
+    description: str | None = Field(default=None, max_length=600)
     hometown: str | None = Field(default=None, max_length=160)
     founded_year: int | None = Field(default=None, ge=1000, le=2200)
     motto: str | None = Field(default=None, max_length=180)
@@ -697,6 +734,8 @@ class DirectoryFamilyCard(BaseModel):
     legacy_rank: int = 0
     is_following: bool = False
     viewer_is_member: bool = False
+    viewer_can_join: bool = False
+    viewer_request_pending: bool = False
 
 
 class FamilyDirectoryResponse(BaseModel):
@@ -766,6 +805,7 @@ class PublicStoryRead(BaseModel):
     author_id: int | None = None
     author_name: str
     author_photo_url: str | None = None
+    author_node_id: int | None = None
     branch_name: str | None = None
     media: list[MediaRead] = Field(default_factory=list)
     created_at: UtcTime
@@ -808,6 +848,18 @@ class FamilyCreateResponse(BaseModel):
     slug: str
     name: str
     message: str
+
+
+class FamilyFollowerRead(BaseModel):
+    user_id: int
+    full_name: str
+    photo_thumb_url: str | None = None
+    followed_at: datetime
+
+
+class FamilyFollowersResponse(BaseModel):
+    items: list[FamilyFollowerRead]
+    total: int
 
 
 class FollowActionResponse(BaseModel):

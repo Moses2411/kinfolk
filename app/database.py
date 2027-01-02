@@ -79,6 +79,9 @@ def _add_missing_columns() -> None:
             "death_year": "INTEGER",
             "life_story": "TEXT",
         },
+        "family_memberships": {
+            "access_branch_id": "INTEGER REFERENCES family_nodes(id) ON DELETE SET NULL",
+        },
         "family_posts": {
             "visibility": "VARCHAR(16) NOT NULL DEFAULT 'private'",
         },

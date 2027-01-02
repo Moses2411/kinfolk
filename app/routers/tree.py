@@ -13,7 +13,7 @@ from app.audit import record_audit
 from app.auth import HouseAdmin, HouseMember, require_verified_member
 from app.database import get_db
 from app.discover_service import COVER_THEMES
-from app.graph import can_add_child, can_manage_node
+from app.graph import can_add_child, can_manage_node, visible_node_ids
 from app.membership import membership_for_tree, sync_name_to_membership_nodes
 from app.media_service import delete_asset_files
 from app.models import (
@@ -27,10 +27,15 @@ from app.models import (
     UserRole,
     VouchRequest,
 )
-from app.presenters import build_node_detail, build_tree_payload
+from app.presenters import (
+    build_member_profile,
+    build_node_detail,
+    build_tree_payload,
+)
 from app.schemas import (
     ChildCreate,
     FamilySettingsUpdate,
+    MemberProfileResponse,
     MessageResponse,
     NodeDetailResponse,
     NodePhotoUpdate,
@@ -72,6 +77,10 @@ def _node_tree_membership(
     tree = db.get(FamilyTree, node.tree_id)
     if tree is None:
         raise HTTPException(status_code=404, detail="Family tree not found.")
+    visible = visible_node_ids(_all_nodes(db, node.tree_id), membership)
+    if node.id not in visible:
+        # Branch-scoped members cannot discover nodes outside their branch.
+        raise HTTPException(status_code=404, detail="Family member not found.")
     return node, tree, membership
 
 
@@ -125,6 +134,15 @@ def get_node(node_id: int, user: Member, db: DbSession) -> NodeDetailResponse:
     node, tree, membership = _node_tree_membership(db, user, node_id)
     nodes = _all_nodes(db, tree.id)
     return build_node_detail(db, node, nodes, user, membership)
+
+
+@router.get("/members/{node_id}", response_model=MemberProfileResponse)
+def get_member_profile(
+    node_id: int, user: Member, db: DbSession
+) -> MemberProfileResponse:
+    node, tree, membership = _node_tree_membership(db, user, node_id)
+    nodes = _all_nodes(db, tree.id)
+    return build_member_profile(db, tree, node, nodes, user, membership)
 
 
 @router.patch("/nodes/{node_id}", response_model=NodeDetailResponse)

@@ -17,7 +17,12 @@ from app.auth import (
     require_verified_member,
 )
 from app.database import get_db
-from app.graph import branch_of, node_index
+from app.graph import (
+    branch_of,
+    node_index,
+    post_branch_scope_ids,
+    post_visible_to_membership,
+)
 from app.membership import membership_for_tree
 from app.media_service import delete_asset_files
 from app.models import (
@@ -72,6 +77,12 @@ def home(
     return home_service.build_home_feed(db, user, limit=limit, before_id=before_id)
 
 
+def _tree_nodes(db: Session, tree_id: int) -> list[FamilyNode]:
+    return list(
+        db.scalars(select(FamilyNode).where(FamilyNode.tree_id == tree_id)).all()
+    )
+
+
 def _post_and_membership(
     db: Session, user: User, post_id: int
 ) -> tuple[FamilyPost, FamilyMembership, FamilyTree]:
@@ -80,6 +91,9 @@ def _post_and_membership(
         raise HTTPException(status_code=404, detail="Family post not found.")
     membership = membership_for_tree(user, post.tree_id)
     if membership is None:
+        raise HTTPException(status_code=404, detail="Family post not found.")
+    nodes = _tree_nodes(db, post.tree_id)
+    if not post_visible_to_membership(post.branch_node_id, nodes, membership):
         raise HTTPException(status_code=404, detail="Family post not found.")
     tree = db.get(FamilyTree, post.tree_id)
     if tree is None:
@@ -129,6 +143,9 @@ def list_posts(
         .order_by(FamilyPost.created_at.desc(), FamilyPost.id.desc())
         .limit(limit + 1)
     )
+    scope_ids = post_branch_scope_ids(_tree_nodes(db, tree_id), house.membership)
+    if scope_ids is not None:
+        query = query.where(FamilyPost.branch_node_id.in_(scope_ids))
     if mine:
         query = query.where(FamilyPost.author_user_id == user.id)
     if branch_node_id is not None:
@@ -168,6 +185,41 @@ def create_post(
         else PostVisibility.PRIVATE
     )
     branch_id = _resolve_branch(db, tree_id, payload.branch_node_id)
+    nodes = _tree_nodes(db, tree_id)
+    scope_ids = post_branch_scope_ids(nodes, house.membership)
+    if scope_ids is not None:
+        if branch_id is not None and branch_id not in scope_ids:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Your membership only covers one branch of this family. "
+                    "Choose that branch for your update."
+                ),
+            )
+        if branch_id is None:
+            anchor = next(
+                (
+                    node
+                    for node in nodes
+                    if node.id == house.access_branch_id
+                ),
+                None,
+            )
+            if anchor is not None and anchor.generation == 1:
+                branch_id = anchor.id
+            else:
+                candidates = sorted(
+                    [
+                        node
+                        for node in nodes
+                        if node.id in scope_ids and node.generation == 1
+                    ],
+                    key=lambda node: (
+                        node.birth_order,
+                        node.full_name.casefold(),
+                    ),
+                )
+                branch_id = candidates[0].id if candidates else None
     branch_node = db.get(FamilyNode, branch_id) if branch_id else None
     media_ids = list(dict.fromkeys(payload.media_ids))
     if len(media_ids) > 4:
@@ -446,12 +498,9 @@ def react_to_family_comment(
         .where(StoryComment.id == comment_id)
         .options(joinedload(StoryComment.post))
     )
-    if (
-        comment is None
-        or comment.is_hidden
-        or membership_for_tree(user, comment.post.tree_id) is None
-    ):
+    if comment is None or comment.is_hidden:
         raise HTTPException(status_code=404, detail="Comment not found.")
+    _post_and_membership(db, user, comment.post_id)
     existing = db.scalar(
         select(StoryCommentReaction).where(
             StoryCommentReaction.comment_id == comment.id,

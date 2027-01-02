@@ -66,7 +66,7 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
     [tree, allowedParents]
   );
 
-  const genLabel = (g: number) => (g === 0 ? "The roots" : g === 1 ? "The first branches" : `Generation ${g + 1}`);
+  const genLabel = (g: number) => `Generation ${g + 1}`;
 
   async function createExisting(nodeId: number, nodeName: string) {
     setCreating(true);
@@ -111,10 +111,10 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
   }
 
   const message = created
-    ? `You're invited to join the ${tree.name} family tree on KinFolk. Claim your place here: ${created.url}`
+    ? `You've been invited to join ${tree.name} on Kinfolk. Accept your invitation here: ${created.url}`
     : "";
   const encMessage = encodeURIComponent(message);
-  const encSubject = encodeURIComponent(`You're invited to the ${tree.name} family tree`);
+  const encSubject = encodeURIComponent(`You're invited to ${tree.name} on Kinfolk`);
 
   return (
     <Modal onClose={onClose} labelledBy="invite-title">
@@ -126,8 +126,7 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">×</button>
         </div>
         <p className="muted small" style={{ marginBottom: 14 }}>
-          Place them exactly where they belong on the tree, then send the link. Only the person who
-          claims it can see inside your house.
+          Choose their place on the family tree and send them the link. Only they can use it to join.
         </p>
 
         {created ? (
@@ -201,7 +200,7 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Their parent (where they sit)</label>
+                  <label>Parent</label>
                   <select className="select" value={newForm.parent_id} onChange={(e) => setNewForm((f) => ({ ...f, parent_id: e.target.value }))}>
                     <option value="">Choose a parent…</option>
                     {parentOptions.map((n) => (
@@ -248,16 +247,16 @@ export function InviteModal({ tree, onClose, onChanged }: InviteModalProps) {
                   />
                   <span>
                     <b>Twin</b>
-                    <small>Mark this place as part of a twin pair.</small>
+                    <small>Mark as part of a twin pair</small>
                   </span>
                 </label>
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Who are they to the family? (optional)</label>
-                  <input className="input" value={newForm.relationship} onChange={(e) => setNewForm((f) => ({ ...f, relationship: e.target.value }))} placeholder="e.g. My younger brother" />
+                  <label>Relationship (optional)</label>
+                  <input className="input" value={newForm.relationship} onChange={(e) => setNewForm((f) => ({ ...f, relationship: e.target.value }))} placeholder="e.g. Younger brother" />
                 </div>
                 <div className="field" style={{ marginBottom: 0 }}>
-                  <label>Welcome story (optional)</label>
-                  <textarea className="textarea" value={newForm.story} onChange={(e) => setNewForm((f) => ({ ...f, story: e.target.value }))} placeholder="A line about the place you're keeping for them…" />
+                  <label>Personal note (optional)</label>
+                  <textarea className="textarea" value={newForm.story} onChange={(e) => setNewForm((f) => ({ ...f, story: e.target.value }))} placeholder="A short note they'll see with the invite" />
                 </div>
                 <button className="btn btn--primary btn--block" onClick={createNew} disabled={creating || !newForm.parent_id || !newForm.name.trim()}>
                   {creating ? "Creating…" : "Create invitation"}

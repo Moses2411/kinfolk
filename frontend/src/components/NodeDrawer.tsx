@@ -1,16 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { lifespan, timeAgo } from "../lib/format";
+import { isElderly, lifespan, personEmoji, timeAgo } from "../lib/format";
 import type { NodeDetail } from "../lib/types";
-import { PencilIcon, PersonIcon, PlusIcon } from "./icons";
+import { PencilIcon, PlusIcon } from "./icons";
 import { useToast } from "./Toast";
-
-function isElderly(node: { death_year?: number | null; birth_year?: number | null; generation: number }): boolean {
-  if (node.death_year) return true;
-  if (node.birth_year) return new Date().getFullYear() - node.birth_year >= 65;
-  return node.generation === 0;
-}
 
 interface NodeDrawerProps {
   nodeId: number;
@@ -226,7 +221,7 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
                 {detail.node.photo_thumb_url ? (
                   <img src={detail.node.photo_thumb_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
-                  <PersonIcon size={38} gender={detail.node.gender} elderly={isElderly(detail.node)} fill="var(--text-2)" />
+                  <span aria-hidden="true" style={{ fontSize: 38, lineHeight: 1 }}>{personEmoji(detail.node.gender, isElderly(detail.node))}</span>
                 )}
               </span>
               <div className="drawer__title-row">
@@ -262,6 +257,12 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
                   here so they can make it their own.
                 </p>
               )}
+              <Link
+                to={`/members/${detail.node.id}`}
+                className="btn btn--ghost btn--sm drawer__profile-link"
+              >
+                View full profile
+              </Link>
             </div>
 
             {(detail.viewer_can_manage || detail.can_add_child) && (
@@ -397,13 +398,13 @@ export function NodeDrawer({ nodeId, onClose, onChanged }: NodeDrawerProps) {
                     </>
                   )}
                   <div className="field">
-                    <label htmlFor="node-edit-story">Life story</label>
+                    <label htmlFor="node-edit-story">About</label>
                     <textarea
                       id="node-edit-story"
                       className="textarea"
                       value={editForm.life_story}
                       onChange={(event) => setEditForm((prev) => ({ ...prev, life_story: event.target.value }))}
-                      placeholder="The story of this life, in their own words or yours…"
+                      placeholder="A short bio"
                     />
                   </div>
                   <div className="field">
